@@ -124,7 +124,8 @@ class FlightParameters {
       {97,RMP_PARAM_F32,5}, {115,RMP_PARAM_F32,1}, {116,RMP_PARAM_F32,4.5f},
       {117,RMP_PARAM_F32,-.5f}, // Fixed normal pitch trim; CH7/CH8 trim inputs were removed in v25.
       {118,RMP_PARAM_F32,1},       // Keep transverse gyro A/B at the proven baseline.
-      {119,RMP_PARAM_F32,1}        // Keep attitude-feedback lead at the proven baseline.
+      {119,RMP_PARAM_F32,1},       // Keep attitude-feedback lead at the proven baseline.
+      {120,RMP_PARAM_BOOL,1}       // SG/CH7-up visual lock is available again after every boot.
     };
     uint32_t candidate[count];
     std::memcpy(candidate,parameters_.values,sizeof(candidate));

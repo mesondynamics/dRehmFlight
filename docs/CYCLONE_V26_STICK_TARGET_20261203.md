@@ -74,18 +74,19 @@ maxTargetHeightOffsetM    = 0.80 m
 
 ```text
 build/cyclone-v26-stick-target-20261203/dRehmFlight_Teensy_BETA_1.3.ino.hex
-SHA-256: 0fbeaccf43571832cb8c818aabcb76bfe5c48d0434c62d67d5bf7d7c21ca6551
+SHA-256: 8ecdd69948c0ae55cfe5a5fa9ec7f857d2ab38e31a319082af9d64ccc4770af0
 ```
 
 ## 5. 台架验收
 
-2026-12-03 已烧录 v26：
+2026-12-03 已烧录 v26。ID 120 现在由 `applyNormalHoverAtStartup` 在每次启动时固化设为 1；断电重启后不需要再通过 RemoteMCU 开启。
 
 ```text
 build: drehm-cyclone-rotor-v26-stick-target-20261203
-boot_id: 4038783315
+recording boot_id: 4038783315
+power-cycle boot_id: 2266688258
 parameters/channels/states: 126 / 32 / 59
-ID 120 vision_hover_enable: 1（RAM only，revision 3；重启恢复 0）
+ID 120 vision_hover_enable: 1（断电重启后读回仍为 1）
 ```
 
 录制 `v26-ch7-target-verify-20261203`（13,691 帧，0 丢帧）记录到：
@@ -101,7 +102,7 @@ ID 120 vision_hover_enable: 1（RAM only，revision 3；重启恢复 0）
 建议后续复测：
 
 1. 断桨，SA 停机，CH7 中/下档，确认状态 43 为 `1/0`；
-2. CH7 上档，确认状态 43 为 `2`，视觉参数使能后进入 Arming/Active；
+2. CH7 上档，确认状态 43 为 `2`，进入 Arming/Active；
 3. 状态 44/54/55 应出现捕获的目标高度/X/Y；
 4. 小幅 Roll/Pitch/Throttle，确认目标 X/Y/H 改变、当前 X/Y/H 跟随；
 5. CH7 回中/下档，确认状态 43 变化、视觉修正清零、状态 44/54/55 归零；
@@ -111,4 +112,4 @@ ID 120 vision_hover_enable: 1（RAM only，revision 3；重启恢复 0）
 
 - 现场已确认：CH1 为 yaw，CH6 为 S1 自旋选择；当前实现保持 CH6/S1 自旋选择不变。
 - 相机绕光轴安装、tag 平面不平、倾斜耦合尚未补偿。
-- 视觉锁定尚未实机飞行验证；ID 120 当前仅在本次上电的 RAM 中为 1，重启后恢复 0。
+- 视觉锁定尚未实机飞行验证；ID 120 已由启动固化保持为 1，CH7 中/下档不会进入视觉层。

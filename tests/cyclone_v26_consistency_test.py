@@ -27,6 +27,7 @@ class CycloneV26OpenMVConsistencyTest(unittest.TestCase):
             'add(131,"vision_command_slew_1_s",RMP_PARAM_F32,.01,10,1.5f);',
             'c.vision.enabled=v[114];',
             'c.vision.maxAgeSeconds=number(v,117)/1000.0f;',
+            '{120,RMP_PARAM_BOOL,1}',
         ):
             self.assertIn(line, parameters)
 

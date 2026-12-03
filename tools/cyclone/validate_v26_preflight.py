@@ -24,7 +24,7 @@ OPENMV_SOURCE = FIRMWARE_DIR / "OpenMVVision.h"
 VISION_HOVER_SOURCE = FIRMWARE_DIR / "VisionHover.h"
 CRSF_SOURCE = FIRMWARE_DIR / "CrsfFlightReceiver.h"
 BUILD = "drehm-cyclone-rotor-v26-stick-target-20261203"
-HEX_SHA256 = "0fbeaccf43571832cb8c818aabcb76bfe5c48d0434c62d67d5bf7d7c21ca6551"
+HEX_SHA256 = "8ecdd69948c0ae55cfe5a5fa9ec7f857d2ab38e31a319082af9d64ccc4770af0"
 PARAMETER_COUNT = 126
 CHANNEL_COUNT = 32
 STATE_COUNT = 59
@@ -124,8 +124,8 @@ def validate_preset(preset):
     trial = object_value(preset.get("vision_enable_trial"), "preset vision_enable_trial")
     if trial.get("id") != VISION_ENABLE_ID or trial.get("value") != 1:
         fail("preset vision_enable_trial must set ID 120 to 1")
-    if baseline_by_id[VISION_ENABLE_ID].get("value") != 0:
-        fail("preset baseline must keep vision_hover_enable disabled")
+    if baseline_by_id[VISION_ENABLE_ID].get("value") != 1:
+        fail("preset baseline must enable vision_hover_enable at boot")
     return baseline_by_id, trial
 
 
