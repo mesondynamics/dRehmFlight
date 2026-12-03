@@ -29,6 +29,10 @@ class CycloneV26OpenMVConsistencyTest(unittest.TestCase):
             'c.vision.maxAgeSeconds=number(v,117)/1000.0f;',
             'add(129,"vision_max_tilt_deg",RMP_PARAM_F32,1,45,45);',
             '{82,RMP_PARAM_F32,360}',
+            '{83,RMP_PARAM_F32,60}',
+            '{97,RMP_PARAM_F32,10}',
+            '{108,RMP_PARAM_F32,12}',
+            '{110,RMP_PARAM_F32,.90f}',
             '{120,RMP_PARAM_BOOL,1}',
         ):
             self.assertIn(line, parameters)
@@ -51,7 +55,7 @@ class CycloneV26OpenMVConsistencyTest(unittest.TestCase):
         cards = {row["id"]: row for row in app["data"]["cards"]}
         self.assertIn("SG", cards[43]["name"])
         self.assertIn("中自稳", cards[43]["name"])
-        self.assertIn("目标高度", cards[44]["name"])
+        self.assertIn("捕获高度", cards[44]["name"])
         self.assertIn("目标 X", cards[54]["name"])
         self.assertIn("目标 Y", cards[55]["name"])
 

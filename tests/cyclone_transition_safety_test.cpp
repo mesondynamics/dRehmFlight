@@ -177,19 +177,19 @@ static void supervisorReasons() {
 }
 static void spinAccelerationTracking() {
   SpinSafetyConfig c;
-  assert(c.trackingLimit(false)==8 && c.trackingLimit(true)==18);
-  c.rateErrorDps=4; assert(c.trackingLimit(false)==4 && c.trackingLimit(true)==9);
-  c.rateErrorDps=22; assert(c.trackingLimit(false)==22 && c.trackingLimit(true)==22);
+  assert(c.trackingLimit(false)==8 && c.trackingLimit(true)==50);
+  c.rateErrorDps=4; assert(c.trackingLimit(false)==4 && c.trackingLimit(true)==25);
+  c.rateErrorDps=22; assert(c.trackingLimit(false)==22 && c.trackingLimit(true)==50);
   c.rateErrorDps=8;
   SpinSupervisor threshold;
   const auto rampError=[&](float error) {
     threshold.update(c,true,360,50,50-error,0,1,1,false,0,5,dt,true);
   };
-  for(unsigned i=0;i<2200;++i) rampError(18);
+  for(unsigned i=0;i<2200;++i) rampError(50);
   assert(!threshold.inhibited());
-  for(unsigned i=0;i<1980;++i) rampError(18.1f);
+  for(unsigned i=0;i<1980;++i) rampError(50.1f);
   assert(!threshold.inhibited());
-  for(unsigned i=0;i<30;++i) rampError(18.1f);
+  for(unsigned i=0;i<30;++i) rampError(50.1f);
   assert(threshold.reasons()==spinRateError);
 
   for(float sign : {-1.f,1.f}) {

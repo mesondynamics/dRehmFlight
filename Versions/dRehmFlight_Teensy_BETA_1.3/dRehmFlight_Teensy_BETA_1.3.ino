@@ -669,13 +669,10 @@ void controlCyclone() {
       pilot.spinRequested, pilot.throttle, pilot.roll, pilot.pitch,
       visionRollDeg, visionPitchDeg, visionYawDeg, dt, config.vision);
   if (visionHoverOutput.active) {
-    // While locked, the sticks trim the tag-relative target inside
-    // VisionHover. The visual loop therefore owns roll, pitch and collective;
-    // pilot yaw remains untouched.
+    // Vision lock owns horizontal position only. The pilot keeps direct
+    // throttle control; there is no altitude hold or collective override.
     pilot.roll = tricopter::clamp(visionHoverOutput.rollCorrection, -1, 1);
     pilot.pitch = tricopter::clamp(visionHoverOutput.pitchCorrection, -1, 1);
-    pilot.throttle = tricopter::clamp(
-        visionHoverOutput.baseThrottle + visionHoverOutput.throttleCorrection, .06f, 1);
   }
 #if DREHM_REMOTE_MCU
   const tricopter::ControlGains gains{

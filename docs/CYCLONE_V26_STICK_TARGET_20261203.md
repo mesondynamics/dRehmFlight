@@ -29,16 +29,16 @@
 CH7 上档且视觉有效时：
 
 1. 等待有效帧和 dwell；
-2. 捕获当前 tag-relative `X/Y/height` 作为目标；
-3. 锁定后，摇杆不再直接叠加姿态/油门指令，而是移动目标位姿；
+2. 捕获当前 tag-relative `X/Y` 作为水平目标，H 仅作为参考高度显示；
+3. 锁定后 Roll/Pitch 摇杆调整水平目标，油门保持飞手直接控制；
 4. CH7 中/下档立即退出，恢复普通自稳和直接摇杆控制。
 
 ### 摇杆映射
 
 ```text
-Roll 右          -> 目标 OpenMV X 增大（机体向右）
-Pitch 前         -> 目标 OpenMV Y 减小（机体向前）
-Throttle 高于基准 -> 目标 H 减小（爬升）；低于基准 -> 目标 H 增大（下降）
+Roll 右  -> 目标 OpenMV X 增大（机体向右）
+Pitch 前 -> 目标 OpenMV Y 减小（机体向前）
+Throttle -> 直接控制总距，不改变视觉目标，也不做高度自锁
 ```
 
 默认调整速率和范围：
@@ -46,12 +46,10 @@ Throttle 高于基准 -> 目标 H 减小（爬升）；低于基准 -> 目标 H 
 ```text
 targetAdjustDeadband      = 0.05
 targetAdjustXYMps         = 0.20 m/s（满杆）
-targetAdjustHeightMps     = 0.12 m/s（满杆）
 maxTargetOffsetM          = 1.00 m
-maxTargetHeightOffsetM    = 0.80 m
 ```
 
-目标被限制在捕获点附近的上述范围内。视觉位置误差超过 0.35 m 时仍会退出锁定，防止目标移动后飞机跟不上。
+水平目标被限制在捕获点附近的上述范围内。视觉水平位置误差超过 0.35 m 时仍会退出锁定，防止目标移动后飞机跟不上。高度不参与视觉误差和退出判据。
 
 锁定期间视觉环负责 Roll/Pitch/Collective；yaw 仍由飞控原有航向控制处理，OpenMV `imageYaw` 继续只显示、不参与控制。
 
@@ -62,7 +60,7 @@ maxTargetHeightOffsetM    = 0.80 m
 | 状态 | 普通模式 | 自旋模式 |
 |---:|---|---|
 | 43 | CH7 模式 0/1/2 | 同左 |
-| 44 | 视觉锁定目标高度 m | 同左 |
+| 44 | 视觉锁定捕获高度（仅参考，不参与控制） m | 同左 |
 | 52 | OpenMV confidence | 原自旋含义 |
 | 53 | OpenMV tilt | 原自旋含义 |
 | 54 | 视觉锁定目标 X m | 航向率误差超限时间 |
@@ -74,7 +72,7 @@ maxTargetHeightOffsetM    = 0.80 m
 
 ```text
 build/cyclone-v26-stick-target-20261203/dRehmFlight_Teensy_BETA_1.3.ino.hex
-SHA-256: efe0da9f29fecd44847e296047924b74e7b6094f13deafc189dfbcdc0e64c068
+SHA-256: 7f931cc989786f2b3629bec346517e009ab7884c745a4ec456ab44f2ac89311c
 ```
 
 ## 5. 台架验收
@@ -104,7 +102,7 @@ ID 120 vision_hover_enable: 1（断电重启后读回仍为 1）
 
 1. 断桨，SA 停机，CH7 中/下档，确认状态 43 为 `1/0`；
 2. CH7 上档，确认状态 43 为 `2`，进入 Arming/Active；
-3. 状态 44/54/55 应出现捕获的目标高度/X/Y；
+3. 状态 44 显示捕获高度参考，状态 54/55 显示水平目标 X/Y；
 4. 小幅 Roll/Pitch/Throttle，确认目标 X/Y/H 改变、当前 X/Y/H 跟随；
 5. CH7 回中/下档，确认状态 43 变化、视觉修正清零、状态 44/54/55 归零；
 6. 视觉丢失、SA cut、CH6 自旋选择、飞控故障均应退出视觉层。
@@ -153,7 +151,7 @@ ID 120: 1（启动固化）
 - 位置环改成与 ArduPilot 同构的级联：位置误差 -> 速度目标（0.8/s，限幅 0.35 m/s）-> 速度误差 -> Roll/Pitch 修正；
 - 用 50 Hz 视觉位置差分估计速度，3 Hz 低通后作为内环反馈；
 - Lost 自动恢复时保持原目标，不再重新捕获当前位置；只有 CH7 重新上档才捕获新目标；
-- 恢复后更新悬停油门基准，但目标 X/Y/H 不变。
+- 恢复后保持原水平目标；高度自锁关闭，飞手油门始终直接控制总距。
 
 第三段飞行 `v26-vision-lock-flight3-20261203`（244 s，25,091 帧，0 丢帧）仍然明显振荡。数据进一步暴露了三个模型/结构问题，而不是单纯增益问题：
 
@@ -172,8 +170,8 @@ ID 120: 1（启动固化）
 
 ```text
 build/cyclone-v26-stick-target-20261203/dRehmFlight_Teensy_BETA_1.3.ino.hex
-SHA-256: efe0da9f29fecd44847e296047924b74e7b6094f13deafc189dfbcdc0e64c068
-boot after flash: 2695425781
+SHA-256: 7f931cc989786f2b3629bec346517e009ab7884c745a4ec456ab44f2ac89311c
+boot after flash: 3566472080
 ID 120: 1（启动固化）
 ```
 
@@ -183,22 +181,26 @@ ID 120: 1（启动固化）
 - 旧代码的 `errorHeight = targetHeight - pose.height` 符号反了，低于目标时反而减油门，形成高度正反馈；
 - 高度环只有 P，没有爬升率阻尼，H 在 0.56–1.4 m 间大幅摆动，而飞手油门输入基本不变。
 
-垂直模型修正：
+按最新要求，视觉锁定**关闭高度自锁**：
 
-- `errorHeight = pose.height - targetHeight`，低于目标时为正，命令爬升；
-- 摇杆油门高于基准时目标 H 减小（爬升），低于基准时目标 H 增大（下降）；
-- 高度环改为“高度 P -> 爬升率目标（限幅 0.20 m/s）-> 爬升率误差 -> 油门修正”；
-- 爬升率由 H 差分估计并做 2 Hz 低通；
-- 保留高度目标限幅和油门修正限幅。
+- `VisionHover` 的 `throttleCorrection_` 固定为 0，高度不参与水平位置误差/退出判据；
+- 主循环不再用 `baseThrottle + correction` 覆盖油门，飞手油门全程直接控制总距；
+- 捕获的 H 只在状态 44 作为参考显示，不参与控制；
+- 高度环代码保留为后续可选实验，但当前不在控制路径中。
 
-S1 自旋：
+S1 自旋数据与修正：
 
-- 启动固化 `spin_enable=1`，`spin_max_deg_s=360`（60 RPM），`spin_max_accel_deg_s2=30`；
-- S1 仍需解锁、油门和越过中位死区才会进入 Spin；30°/s² 意味着约 12 s 才升到 60 RPM，不是瞬时满速；
+- 上一轮第一次自旋在 330 s 进入，5 s 后因 `spinRateError` 中止：目标 -140°/s、实测约 -104°/s，加速段滞后 36°/s，超过当时 18°/s 的加速跟踪门限；
+- 第二次自旋在 477 s 进入，实测到约 260°/s（43 RPM）后因 `spinTiltError + spinAllocation` 中止，说明 60 RPM 下尾舵/推力分配已经饱和；
+- 启动固化改为 `spin_max_deg_s=360`（60 RPM）、`spin_max_accel_deg_s2=60`（约 6 s 到满速）、`spin_tilt_limit_deg=10`、`spin_tilt_error_deg=12`、`spin_allocation_min_scale=0.90`；
+- 监督器加速段跟踪门限从 18°/s 提升到 50°/s，避免正常加速斜坡被误判为失速；非加速段仍保持 8°/s；
+- S1 仍需解锁、油门和越过中位死区才会进入 Spin；
 - 旋转模式在进入视觉层前就被 `normalMode/!spinRequested` 检查拦截，`leveledPose` 都不会执行，因此不会使用任何二维码位置数据；
 - 新增主机测试确保 spinRequested 时视觉修正、目标油门全部清零。
 
-仍属于模型层面的后续项：视觉速度来自位置差分而不是 IMU/EKF；tag 平面不水平时投影仍有残差；50 Hz 视觉延迟尚未做时间戳预测。如果高度仍有残差，下一步加入高度积分/基准油门自适应，而不是继续调 P。
+60 RPM 仍是试飞目标，不是已验证能力。如果下一轮仍在 40 RPM 左右因倾角/分配中止，说明当前尾舵和推力分配无法覆盖 60 RPM，需要从机构/控制权限而不是继续放宽保护。
+
+仍属于模型层面的后续项：视觉速度来自位置差分而不是 IMU/EKF；tag 平面不水平时投影仍有残差；50 Hz 视觉延迟尚未做时间戳预测。
 
 ## 7. 仍待确认
 

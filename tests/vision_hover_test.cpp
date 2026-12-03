@@ -58,15 +58,14 @@ int main() {
   assert(out.active);
   assert(out.rollCorrection < 0);
   assert(out.pitchCorrection > 0);
-  // H=.70 is above the .75 target (smaller distance): throttle must reduce.
-  assert(out.throttleCorrection < 0);
+  // Vision lock never commands collective; altitude stays manual.
+  assert(out.throttleCorrection == 0);
 
   const auto below = pose(.05f, .04f, .80f);
   for (int i = 0; i < 30; ++i)
     out = tick(c, below, true, true, .30f, 0, 0, cfg, 500000 + i * 10000u);
   assert(out.active);
-  // H=.80 is below the .75 target: throttle must increase.
-  assert(out.throttleCorrection > 0);
+  assert(out.throttleCorrection == 0);
 
   // A body-mounted camera moves the tag in the image when the aircraft tilts.
   // The raw poses below are a tag directly above at H=.75; the level
@@ -117,11 +116,11 @@ int main() {
   assert(out.active);
   assert(out.targetX > initialX + .15f);
   assert(out.targetY < initialY - .15f);
-  assert(out.targetHeight < initialHeight - .05f);
+  assert(std::fabs(out.targetHeight - initialHeight) < 1e-6f);
   assert(std::fabs(out.baseThrottle - .30f) < 1e-6f);
   assert(out.rollCorrection > 0);
   assert(out.pitchCorrection > 0);
-  assert(out.throttleCorrection > 0);
+  assert(out.throttleCorrection == 0);
 
   // A larger deflection is still treated as target trim, not takeover.
   const float trimmedX = out.targetX;

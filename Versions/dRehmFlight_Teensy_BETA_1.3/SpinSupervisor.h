@@ -21,7 +21,7 @@ struct SpinSafetyConfig {
   float stoppedRate(float maxRate) const { return std::fmin(stopRateDps,.1f*maxRate); }
   float trackingLimit(bool accelerating) const {
     if(!accelerating) return rateErrorDps;
-    return std::fmax(rateErrorDps,std::fmin(18.f,rateErrorDps*2.25f));
+    return std::fmax(rateErrorDps,std::fmin(50.f,rateErrorDps*6.25f));
   }
 };
 enum SpinAbortReason : uint32_t {

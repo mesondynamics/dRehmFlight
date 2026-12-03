@@ -258,8 +258,7 @@ class VisionHoverController {
         clearCorrections();
         ++transitionCount_;
       } else if (std::fabs(pose.x - targetX) > cfg.maxPositionErrorM ||
-                 std::fabs(pose.y - targetY) > cfg.maxPositionErrorM ||
-                 std::fabs(pose.height - targetHeight_) > cfg.maxPositionErrorM) {
+                 std::fabs(pose.y - targetY) > cfg.maxPositionErrorM) {
         state_ = VisionHoverState::Cancelled;
         clearCorrections();
         ++transitionCount_;
@@ -270,8 +269,6 @@ class VisionHoverController {
         // captured hover throttle raises the target height.
         const float adjustRoll = deadband(pilotRoll, cfg.targetAdjustDeadband);
         const float adjustPitch = deadband(pilotPitch, cfg.targetAdjustDeadband);
-        const float adjustHeight =
-            deadband(pilotThrottle - baseThrottle_, cfg.targetAdjustDeadband);
         targetX += adjustRoll * cfg.targetAdjustXYMps * step;
         targetY -= adjustPitch * cfg.targetAdjustXYMps * step;
         // Convert the trimmed current-frame target back to the capture frame
@@ -284,18 +281,13 @@ class VisionHoverController {
                          originY_ + cfg.maxTargetOffsetM);
         targetX = targetX_ * cy - targetY_ * sy;
         targetY = targetX_ * sy + targetY_ * cy;
-        const float lowHeight =
-            std::fmax(.10f, originHeight_ - cfg.maxTargetHeightOffsetM);
-        targetHeight_ = clamp(
-            targetHeight_ - adjustHeight * cfg.targetAdjustHeightMps * step,
-            lowHeight, originHeight_ + cfg.maxTargetHeightOffsetM);
         displayTargetX = targetX;
         displayTargetY = targetY;
 
         const float errorX = pose.x - targetX;
         const float errorY = pose.y - targetY;
-        // H is distance to the tag plane: positive error means the aircraft is
-        // below the target and needs to climb.
+        // Height is displayed/reference only. The pilot throttle remains
+        // direct, so the visual layer never commands collective.
         const float errorHeight = pose.height - targetHeight_;
         // Measured mounting at imageYaw=0:
         //   body +X (forward) -> OpenMV Y decreases
@@ -318,19 +310,11 @@ class VisionHoverController {
         const float requestedPitch = clamp(
             -(targetVelY - velocityY_) * cfg.velocityGain,
             -cfg.maxXYCorrection, cfg.maxXYCorrection);
-        const float targetClimb = clamp(
-            errorHeight * cfg.heightGainPerM,
-            -cfg.maxClimbRateMps, cfg.maxClimbRateMps);
-        const float measuredClimb = -heightVelocity_;
-        const float requestedThrottle = clamp(
-            (targetClimb - measuredClimb) * cfg.climbRateGain,
-            -cfg.maxHeightCorrection, cfg.maxHeightCorrection);
         rollCorrection_ = approach(rollCorrection_, requestedRoll,
                                     cfg.commandSlewPerSecond * step);
         pitchCorrection_ = approach(pitchCorrection_, requestedPitch,
                                      cfg.commandSlewPerSecond * step);
-        throttleCorrection_ = approach(throttleCorrection_, requestedThrottle,
-                                       cfg.commandSlewPerSecond * step);
+        throttleCorrection_ = 0; // Altitude remains manual.
         out.errorX = errorX;
         out.errorY = errorY;
         out.errorHeight = errorHeight;

@@ -20,7 +20,7 @@ struct Rig {
   Rig() {
     parameters.begin();
     assert(parameters.applyNormalHoverAtStartup(0x1881bf));
-    assert(parameters.config().spin.maxRateDps==360); // 60 RPM flight stage.
+    assert(parameters.config().spin.maxRateDps==360 && parameters.config().spin.maxAccelDps2==60);
   }
   void setSpinMax(float dps) {
     static uint64_t requestId=1;
@@ -92,7 +92,7 @@ static void fullTravelAndBraking() {
       const float previous=r.physical.rateTarget;
       r.tick(s1,previous);
       assert(r.out.mode==FlightMode::Spin && !r.physical.fault && !r.control.supervisor().inhibited());
-      assert(std::fabs(r.physical.rateTarget-previous)<=30.f*dt+.0001f);
+      assert(std::fabs(r.physical.rateTarget-previous)<=60.f*dt+.0001f);
       assert(std::fabs(r.physical.rateTarget)<=360.f);
     }
     const float expected=s1==1000 ? 360.f : (s1==1235 ? 180.f : -360.f);
@@ -102,7 +102,7 @@ static void fullTravelAndBraking() {
     const float previous=r.physical.rateTarget;
     r.tick(1500,previous);
     assert(r.out.mode==FlightMode::Braking && r.physical.active);
-    assert(r.physical.rateTarget>=previous && r.physical.rateTarget-previous<=30.f*dt+.0001f);
+    assert(r.physical.rateTarget>=previous && r.physical.rateTarget-previous<=60.f*dt+.0001f);
   }
 }
 

@@ -24,7 +24,7 @@ OPENMV_SOURCE = FIRMWARE_DIR / "OpenMVVision.h"
 VISION_HOVER_SOURCE = FIRMWARE_DIR / "VisionHover.h"
 CRSF_SOURCE = FIRMWARE_DIR / "CrsfFlightReceiver.h"
 BUILD = "drehm-cyclone-rotor-v26-stick-target-20261203"
-HEX_SHA256 = "efe0da9f29fecd44847e296047924b74e7b6094f13deafc189dfbcdc0e64c068"
+HEX_SHA256 = "7f931cc989786f2b3629bec346517e009ab7884c745a4ec456ab44f2ac89311c"
 PARAMETER_COUNT = 126
 CHANNEL_COUNT = 32
 STATE_COUNT = 59
@@ -170,19 +170,17 @@ def validate_local_contract():
     _require(source, 'const float openMvModeValue', "firmware CH7 mode float encoding")
     _require(vision_hover, 'targetAdjustXYMps', "firmware stick target adjust")
     _require(vision_hover, 'targetAdjustHeightMps', "firmware stick target adjust")
-    _require(vision_hover, 'baseThrottle', "firmware visual collective ownership")
     _require(vision_hover, 'leveledPose', "firmware tilt compensation")
     _require(vision_hover, 'velocityGain', "firmware vision velocity loop")
     _require(vision_hover, 'maxVelocityMps', "firmware vision velocity limit")
     _require(vision_hover, 'targetVelX', "firmware vision position-velocity cascade")
     _require(vision_hover, 'captureOnArm_', "firmware vision target hold")
     _require(vision_hover, 'targetYaw_', "firmware vision yaw-decoupled target")
-    _require(vision_hover, 'errorHeight = pose.height - targetHeight_', "firmware height sign")
-    _require(vision_hover, 'heightVelocity_', "firmware climb-rate loop")
-    _require(vision_hover, 'targetClimb', "firmware climb-rate loop")
+    _require(vision_hover, 'throttleCorrection_ = 0', "firmware manual altitude")
     _require(vision_hover, 'pitch = pitchDeg * degToRad', "firmware pitch projection sign")
     _require(vision_hover, 'recoverTime_', "firmware vision auto re-lock")
-    _require(source, 'visionHoverOutput.baseThrottle', "firmware visual collective ownership")
+    _require(source, 'Vision lock owns horizontal position only',
+             "firmware manual altitude")
     _require(source, 'visionTargetX', "firmware normal-mode target X diagnostic")
     _require(source, 'visionTargetY', "firmware normal-mode target Y diagnostic")
     _require(source, 'Serial4.begin(openMvVisionBaud)', "Serial4")

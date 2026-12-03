@@ -119,9 +119,10 @@ class FlightParameters {
       {1,RMP_PARAM_BOOL,1},    // Flight permission; SA still controls arming.
       {2,RMP_PARAM_BOOL,1},    // S1 selects spin, center selects ordinary flight.
       {75,RMP_PARAM_BOOL,1},   // Use provisional dynamics, keep model_verified false.
-      {82,RMP_PARAM_F32,360}, {83,RMP_PARAM_F32,30}, {84,RMP_PARAM_F32,1},
+      {82,RMP_PARAM_F32,360}, {83,RMP_PARAM_F32,60}, {84,RMP_PARAM_F32,1},
       {87,RMP_PARAM_BOOL,1},   // Heading laser.
-      {97,RMP_PARAM_F32,5}, {115,RMP_PARAM_F32,1}, {116,RMP_PARAM_F32,4.5f},
+      {97,RMP_PARAM_F32,10}, {108,RMP_PARAM_F32,12}, {110,RMP_PARAM_F32,.90f},
+      {115,RMP_PARAM_F32,1}, {116,RMP_PARAM_F32,4.5f},
       {117,RMP_PARAM_F32,-.5f}, // Fixed normal pitch trim; CH7/CH8 trim inputs were removed in v25.
       {118,RMP_PARAM_F32,1},       // Keep transverse gyro A/B at the proven baseline.
       {119,RMP_PARAM_F32,1},       // Keep attitude-feedback lead at the proven baseline.

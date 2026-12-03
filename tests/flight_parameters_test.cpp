@@ -47,7 +47,7 @@ static void normalHoverStartup() {
   assert(p.applyNormalHoverAtStartup(0x001881bf) && p.revision()==2);
   assert(p.config().ready && p.config().flightEnabled && p.config().initialModelEnabled);
   assert(!p.config().model.calibrated && p.config().spinEnabled && p.config().spinReady && p.config().laserEnabled);
-  assert(p.config().spin.maxRateDps==360 && p.config().spin.maxAccelDps2==30 && p.config().maxRateDps==20);
+  assert(p.config().spin.maxRateDps==360 && p.config().spin.maxAccelDps2==60 && p.config().maxRateDps==20);
   assert(p.config().motorLag==.04f && p.config().headingKp==.8f &&
          p.config().reference.normalPitchTrimDeg==-.5f && p.config().cyclicLeadScale==1 &&
          p.config().transverseGyroFeedforwardScale==1 && p.config().transverseFeedbackLeadScale==1);
@@ -55,10 +55,10 @@ static void normalHoverStartup() {
   // CRC32 of the 126 wire entries (ID, type, reserved, little-endian value)
   // in the current startup preset with #2=1 and the 60 RPM cold-boot #82=360.
   // Includes every other default.
-  assert(rmp_crc32(startup.data(),startup.size())==0xf45050cbu);
+  assert(rmp_crc32(startup.data(),startup.size())==0x70091b01u);
   tricopter::FlightParameters remote; remote.begin();
-  assert(batch(remote,{{1,1,RMP_PARAM_BOOL},{2,1,RMP_PARAM_BOOL},{75,1,RMP_PARAM_BOOL},{82,360},{83,30},{84,1},
-                       {87,1,RMP_PARAM_BOOL},{97,5},{115,1},{116,4.5f},{117,-.5f},{118,1},{119,1},{120,1,RMP_PARAM_BOOL}})[8]==RMP_APPLIED);
+  assert(batch(remote,{{1,1,RMP_PARAM_BOOL},{2,1,RMP_PARAM_BOOL},{75,1,RMP_PARAM_BOOL},{82,360},{83,60},{84,1},
+                       {87,1,RMP_PARAM_BOOL},{97,10},{108,12},{110,.9f},{115,1},{116,4.5f},{117,-.5f},{118,1},{119,1},{120,1,RMP_PARAM_BOOL}})[8]==RMP_APPLIED);
   assert(readAllParameters(remote)==startup);
   // RAM edits survive a telemetry reconnect. A new cold boot uses the fixed
   // S1 preset again, even if the previous session forced ordinary flight.
