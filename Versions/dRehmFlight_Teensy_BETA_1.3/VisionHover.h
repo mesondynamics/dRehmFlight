@@ -19,6 +19,13 @@ struct VisionHoverConfig {
   float maxTiltDeg = 15.0f;
   float maxPositionErrorM = .35f;
   float commandSlewPerSecond = 1.5f;
+  // In vision lock the pilot sticks trim the captured tag-relative target
+  // instead of directly commanding attitude/collective.
+  float targetAdjustDeadband = .05f;
+  float targetAdjustXYMps = .20f;
+  float targetAdjustHeightMps = .12f;
+  float maxTargetOffsetM = 1.0f;
+  float maxTargetHeightOffsetM = .8f;
 
   bool valid() const {
     return std::isfinite(minConfidence) && minConfidence >= 0 && minConfidence <= 1 &&
@@ -34,7 +41,15 @@ struct VisionHoverConfig {
            std::isfinite(maxTiltDeg) && maxTiltDeg >= 1 && maxTiltDeg <= 45 &&
            std::isfinite(maxPositionErrorM) && maxPositionErrorM >= .05f &&
            maxPositionErrorM <= 2 && std::isfinite(commandSlewPerSecond) &&
-           commandSlewPerSecond > 0 && commandSlewPerSecond <= 10;
+           commandSlewPerSecond > 0 && commandSlewPerSecond <= 10 &&
+           std::isfinite(targetAdjustDeadband) && targetAdjustDeadband >= 0 &&
+           targetAdjustDeadband <= .3f && std::isfinite(targetAdjustXYMps) &&
+           targetAdjustXYMps >= 0 && targetAdjustXYMps <= 1 &&
+           std::isfinite(targetAdjustHeightMps) && targetAdjustHeightMps >= 0 &&
+           targetAdjustHeightMps <= 1 && std::isfinite(maxTargetOffsetM) &&
+           maxTargetOffsetM >= 0 && maxTargetOffsetM <= 2 &&
+           std::isfinite(maxTargetHeightOffsetM) &&
+           maxTargetHeightOffsetM >= 0 && maxTargetHeightOffsetM <= 2;
   }
 };
 
@@ -55,6 +70,7 @@ struct VisionHoverOutput {
   float pitchCorrection = 0;
   float throttleCorrection = 0;
   float targetX = 0, targetY = 0, targetHeight = 0;
+  float baseThrottle = 0;
   float errorX = 0, errorY = 0, errorHeight = 0;
   uint32_t transitionCount = 0;
 };
@@ -66,6 +82,7 @@ class VisionHoverController {
     lastSwitchHigh_ = lastContext_ = false;
     armingTime_ = validTime_ = 0;
     targetX_ = targetY_ = targetHeight_ = baseThrottle_ = 0;
+    originX_ = originY_ = originHeight_ = 0;
     rollCorrection_ = pitchCorrection_ = throttleCorrection_ = 0;
     ++transitionCount_;
   }
@@ -77,6 +94,8 @@ class VisionHoverController {
         rollCorrection_ != 0 || pitchCorrection_ != 0 || throttleCorrection_ != 0;
     state_ = VisionHoverState::Disabled;
     armingTime_ = validTime_ = 0;
+    targetX_ = targetY_ = targetHeight_ = baseThrottle_ = 0;
+    originX_ = originY_ = originHeight_ = 0;
     rollCorrection_ = pitchCorrection_ = throttleCorrection_ = 0;
     if (changed) ++transitionCount_;
   }
@@ -140,9 +159,9 @@ class VisionHoverController {
       if (poseFresh && usablePose(pose, cfg)) {
         validTime_ += step;
         if (validTime_ >= cfg.validDwellSeconds) {
-          targetX_ = pose.x;
-          targetY_ = pose.y;
-          targetHeight_ = pose.height;
+          targetX_ = originX_ = pose.x;
+          targetY_ = originY_ = pose.y;
+          targetHeight_ = originHeight_ = pose.height;
           baseThrottle_ = pilotThrottle;
           state_ = VisionHoverState::Active;
           clearCorrections();
@@ -164,15 +183,32 @@ class VisionHoverController {
         state_ = VisionHoverState::Lost;
         clearCorrections();
         ++transitionCount_;
-      } else if (std::fabs(pilotRoll) > .25f || std::fabs(pilotPitch) > .25f ||
-                 std::fabs(pilotThrottle - baseThrottle_) > .20f ||
-                 std::fabs(pose.x - targetX_) > cfg.maxPositionErrorM ||
+      } else if (std::fabs(pose.x - targetX_) > cfg.maxPositionErrorM ||
                  std::fabs(pose.y - targetY_) > cfg.maxPositionErrorM ||
                  std::fabs(pose.height - targetHeight_) > cfg.maxPositionErrorM) {
         state_ = VisionHoverState::Cancelled;
         clearCorrections();
         ++transitionCount_;
       } else {
+        // Tag-relative target trim. Body +roll (right) increases OpenMV X;
+        // body +pitch (forward) decreases OpenMV Y. Throttle above the
+        // captured hover throttle raises the target height.
+        const float adjustRoll = deadband(pilotRoll, cfg.targetAdjustDeadband);
+        const float adjustPitch = deadband(pilotPitch, cfg.targetAdjustDeadband);
+        const float adjustHeight =
+            deadband(pilotThrottle - baseThrottle_, cfg.targetAdjustDeadband);
+        targetX_ = clamp(targetX_ + adjustRoll * cfg.targetAdjustXYMps * step,
+                          originX_ - cfg.maxTargetOffsetM,
+                          originX_ + cfg.maxTargetOffsetM);
+        targetY_ = clamp(targetY_ - adjustPitch * cfg.targetAdjustXYMps * step,
+                          originY_ - cfg.maxTargetOffsetM,
+                          originY_ + cfg.maxTargetOffsetM);
+        const float lowHeight =
+            std::fmax(.10f, originHeight_ - cfg.maxTargetHeightOffsetM);
+        targetHeight_ = clamp(
+            targetHeight_ + adjustHeight * cfg.targetAdjustHeightMps * step,
+            lowHeight, originHeight_ + cfg.maxTargetHeightOffsetM);
+
         const float errorX = pose.x - targetX_;
         const float errorY = pose.y - targetY_;
         const float errorHeight = targetHeight_ - pose.height;
@@ -207,6 +243,7 @@ class VisionHoverController {
     out.targetX = targetX_;
     out.targetY = targetY_;
     out.targetHeight = targetHeight_;
+    out.baseThrottle = baseThrottle_;
     out.rollCorrection = rollCorrection_;
     out.pitchCorrection = pitchCorrection_;
     out.throttleCorrection = throttleCorrection_;
@@ -228,6 +265,11 @@ class VisionHoverController {
     if (target < value - maxStep) return value - maxStep;
     return target;
   }
+  static float deadband(float value, float width) {
+    if (value > width) return (value - width) / (1 - width);
+    if (value < -width) return (value + width) / (1 - width);
+    return 0;
+  }
   static bool usablePose(const OpenMVVisionPose &pose, const VisionHoverConfig &cfg) {
     return pose.frameValid && pose.valid && std::isfinite(pose.tiltDeg) &&
            std::fabs(pose.tiltDeg) <= cfg.maxTiltDeg &&
@@ -242,6 +284,7 @@ class VisionHoverController {
   bool lastContext_ = false;
   float armingTime_ = 0, validTime_ = 0;
   float targetX_ = 0, targetY_ = 0, targetHeight_ = 0, baseThrottle_ = 0;
+  float originX_ = 0, originY_ = 0, originHeight_ = 0;
   float rollCorrection_ = 0, pitchCorrection_ = 0, throttleCorrection_ = 0;
   uint32_t transitionCount_ = 0;
 };

@@ -13,6 +13,14 @@ static OpenMVVisionPose pose(float x, float y, float height, float confidence=.8
   return p;
 }
 
+static VisionHoverOutput tick(VisionHoverController &c, const OpenMVVisionPose &p,
+                              bool fresh, bool high, float throttle, float roll,
+                              float pitch, const VisionHoverConfig &cfg,
+                              uint32_t now) {
+  return c.update(p, fresh, now, high, true, true, false, false, false,
+                  throttle, roll, pitch, .01f, cfg);
+}
+
 int main() {
   VisionHoverConfig cfg;
   cfg.enabled = true;
@@ -20,65 +28,71 @@ int main() {
   cfg.maxAgeSeconds = .12f;
   VisionHoverController c;
   const auto p0 = pose(0, 0, .75f);
+  const auto moved = pose(.05f, .04f, .70f);
 
-  auto out = c.update(p0, true, 1000, false, true, true, false, false,
-                      false, .30f, 0, 0, .01f, cfg);
+  auto out = tick(c, p0, true, false, .30f, 0, 0, cfg, 1000);
   assert(out.state == VisionHoverState::Disabled && !out.active);
-  out = c.update(p0, true, 2000, true, true, true, false, false,
-                 false, .30f, 0, 0, .01f, cfg);
+  out = tick(c, p0, true, true, .30f, 0, 0, cfg, 2000);
   assert(out.state == VisionHoverState::Arming);
   for (int i = 0; i < 20; ++i)
-    out = c.update(p0, true, 3000 + i * 10000u, true, true, true, false,
-                   false, false, .30f, 0, 0, .01f, cfg);
+    out = tick(c, p0, true, true, .30f, 0, 0, cfg, 3000 + i * 10000u);
   assert(out.active && out.justCaptured == false);
   assert(std::fabs(out.targetHeight - .75f) < 1e-6f);
+  assert(std::fabs(out.baseThrottle - .30f) < 1e-6f);
 
-  const auto moved = pose(.05f, .04f, .70f);
   for (int i = 0; i < 30; ++i)
-    out = c.update(moved, true, 300000 + i * 10000u, true, true, true,
-                   false, false, false, .30f, 0, 0, .01f, cfg);
+    out = tick(c, moved, true, true, .30f, 0, 0, cfg, 300000 + i * 10000u);
   assert(out.active);
   assert(out.rollCorrection < 0);
   assert(out.pitchCorrection > 0);
   assert(out.throttleCorrection > 0);
 
-  out = c.update(moved, false, 700000, true, true, true, false, false,
-                 false, .30f, 0, 0, .01f, cfg);
+  // Sticks trim the captured tag-relative target and no longer cancel the
+  // visual layer. Full right/forward stick moves OpenMV X up and Y down.
+  const float initialX = out.targetX;
+  const float initialY = out.targetY;
+  const float initialHeight = out.targetHeight;
+  for (int i = 0; i < 200; ++i)
+    out = tick(c, p0, true, true, .60f, .50f, .50f, cfg, 700000 + i * 10000u);
+  assert(out.active);
+  assert(out.targetX > initialX + .15f);
+  assert(out.targetY < initialY - .15f);
+  assert(out.targetHeight > initialHeight + .05f);
+  assert(std::fabs(out.baseThrottle - .30f) < 1e-6f);
+  assert(out.rollCorrection > 0);
+  assert(out.pitchCorrection > 0);
+  assert(out.throttleCorrection > 0);
+
+  // A larger deflection is still treated as target trim, not takeover.
+  const float trimmedX = out.targetX;
+  for (int i = 0; i < 50; ++i)
+    out = tick(c, p0, true, true, .65f, .90f, .90f, cfg, 3000000 + i * 10000u);
+  assert(out.active && out.targetX > trimmedX);
+
+  // Returning the sticks to center holds the trimmed target.
+  const float heldX = out.targetX;
+  for (int i = 0; i < 50; ++i)
+    out = tick(c, p0, true, true, .30f, 0, 0, cfg, 4000000 + i * 10000u);
+  assert(out.active);
+  assert(std::fabs(out.targetX - heldX) < 1e-6f);
+
+  out = tick(c, p0, false, true, .30f, 0, 0, cfg, 5000000);
   assert(out.state == VisionHoverState::Lost && !out.active &&
          out.rollCorrection == 0 && out.pitchCorrection == 0);
 
-  // A new rising edge can re-arm only after fresh pose data is back.
-  out = c.update(p0, true, 800000, false, true, true, false, false,
-                 false, .30f, 0, 0, .01f, cfg);
-  out = c.update(p0, true, 810000, true, true, true, false, false,
-                 false, .30f, 0, 0, .01f, cfg);
+  // A fresh low/high transition can re-arm only after pose data is back.
+  out = tick(c, p0, true, false, .30f, 0, 0, cfg, 5100000);
+  out = tick(c, p0, true, true, .30f, 0, 0, cfg, 5200000);
   assert(out.state == VisionHoverState::Arming);
   for (int i = 0; i < 25; ++i)
-    out = c.update(p0, true, 1010000 + i * 10000u, true, true, true,
-                   false, false, false, .30f, 0, 0, .01f, cfg);
+    out = tick(c, p0, true, true, .30f, 0, 0, cfg, 5300000 + i * 10000u);
   assert(out.active);
-  out = c.update(p0, true, 1020000, true, true, true, false, false,
-                 true, .30f, 0, 0, .01f, cfg);
+
+  // CH7 middle/down is a level, not a toggle: it immediately disables the
+  // visual layer, clears the target, and returns to the ordinary attitude loop.
+  out = tick(c, p0, true, false, .30f, 0, 0, cfg, 6000000);
   assert(out.state == VisionHoverState::Disabled && !out.active);
+  assert(out.targetHeight == 0 && out.baseThrottle == 0);
 
-  // Manual transverse input cancels instead of fighting the pilot.
-  out = c.update(p0, true, 1030000, false, true, true, false, false,
-                 false, .30f, 0, 0, .01f, cfg);
-  out = c.update(p0, true, 1040000, true, true, true, false, false,
-                 false, .30f, 0, 0, .01f, cfg);
-  for (int i = 0; i < 20; ++i)
-    out = c.update(p0, true, 1050000 + i * 10000u, true, true, true,
-                   false, false, false, .30f, 0, 0, .01f, cfg);
-  assert(out.active);
-  out = c.update(p0, true, 1300000, true, true, true, false, false,
-                 false, .30f, .30f, 0, .01f, cfg);
-  assert(out.state == VisionHoverState::Cancelled && !out.active);
-
-  // CH7 down/middle is a level, not a toggle: it must immediately disable the
-  // visual layer and leave the ordinary attitude loop in control.
-  out = c.update(p0, true, 1310000, false, true, true, false, false,
-                 false, .30f, 0, 0, .01f, cfg);
-  assert(out.state == VisionHoverState::Disabled && !out.active);
-
-  std::puts("Vision hover arming, target capture, measured-axis correction, level-switch exit, loss and pilot takeover passed");
+  std::puts("Vision hover arming, target capture, measured axes, stick target trim, level-switch exit and loss passed");
 }

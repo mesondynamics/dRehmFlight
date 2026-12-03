@@ -654,9 +654,13 @@ void controlCyclone() {
       channel_5_pwm >= 1500, flightControl.faulted() || normalYawFaultLatched,
       pilot.spinRequested, pilot.throttle, pilot.roll, pilot.pitch, dt, config.vision);
   if (visionHoverOutput.active) {
-    pilot.roll = tricopter::clamp(pilot.roll + visionHoverOutput.rollCorrection, -1, 1);
-    pilot.pitch = tricopter::clamp(pilot.pitch + visionHoverOutput.pitchCorrection, -1, 1);
-    pilot.throttle = tricopter::clamp(pilot.throttle + visionHoverOutput.throttleCorrection, .06f, 1);
+    // While locked, the sticks trim the tag-relative target inside
+    // VisionHover. The visual loop therefore owns roll, pitch and collective;
+    // pilot yaw remains untouched.
+    pilot.roll = tricopter::clamp(visionHoverOutput.rollCorrection, -1, 1);
+    pilot.pitch = tricopter::clamp(visionHoverOutput.pitchCorrection, -1, 1);
+    pilot.throttle = tricopter::clamp(
+        visionHoverOutput.baseThrottle + visionHoverOutput.throttleCorrection, .06f, 1);
   }
   flightAttitude=DREHM_REMOTE_MCU ? config.level.attitude({q0,q1,q2,q3}) :
       tricopter::Quaternion{q0,q1,q2,q3};
@@ -917,8 +921,12 @@ void serviceRemoteMcu() {
   if (flightOutput.mode == tricopter::FlightMode::Normal) {
     const float openMvConfidence=visionPose.valid ? visionPose.confidence : 0;
     const float openMvTilt=visionPose.valid ? visionPose.tiltDeg : 0;
+    const float visionTargetX=visionHoverOutput.targetX;
+    const float visionTargetY=visionHoverOutput.targetY;
     memcpy(&sample.state[51], &openMvConfidence, 4);
     memcpy(&sample.state[52], &openMvTilt, 4);
+    memcpy(&sample.state[53], &visionTargetX, 4);
+    memcpy(&sample.state[54], &visionTargetY, 4);
   }
   sample.safeToFlash=!armedFly && motorsStopped && channel_5_pwm>=1500 &&
       channel_1_pwm<1050 && tricopter::spinCentered(channel_6_pwm);

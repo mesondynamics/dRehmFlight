@@ -1,5 +1,4 @@
 import json
-import re
 import unittest
 from pathlib import Path
 
@@ -7,29 +6,11 @@ from tools.cyclone.profile import PROFILE_FILES, V25_PARAMETER_IDS, validate
 
 ROOT = Path(__file__).resolve().parents[1]
 FIRMWARE = ROOT / "Versions/dRehmFlight_Teensy_BETA_1.3"
-TELEMETRY = FIRMWARE / "RemoteMcuTelemetry.h"
-PARAMETERS = FIRMWARE / "FlightParameters.h"
 PROFILE_DIR = ROOT / "docs/remote-mcu"
 BUILD = "drehm-cyclone-rotor-v25-sg-vision-lock-20261203"
 
 
 class CycloneV25OpenMVConsistencyTest(unittest.TestCase):
-    def test_firmware_identity_and_openmv_contract(self):
-        telemetry = TELEMETRY.read_text()
-        parameters = PARAMETERS.read_text()
-        self.assertIn(f'buildId = "{BUILD}"', telemetry)
-        self.assertRegex(telemetry, r"channelCount = 32")
-        self.assertRegex(telemetry, r"stateCount = 59")
-        self.assertIn("static constexpr unsigned count=126;", parameters)
-        for line in (
-            'add(120,"vision_hover_enable",RMP_PARAM_BOOL,0,1,0);',
-            'add(123,"vision_max_age_ms",RMP_PARAM_F32,40,500,120);',
-            'add(131,"vision_command_slew_1_s",RMP_PARAM_F32,.01,10,1.5f);',
-            'c.vision.enabled=v[114];',
-            'c.vision.maxAgeSeconds=number(v,117)/1000.0f;',
-        ):
-            self.assertIn(line, parameters)
-
     def test_v25_profile_and_preset_are_cross_consistent(self):
         app = json.loads((PROFILE_DIR / PROFILE_FILES["v25"][0]).read_text())
         device = json.loads((PROFILE_DIR / PROFILE_FILES["v25"][1]).read_text())

@@ -4,7 +4,7 @@
 固件身份：`drehm-cyclone-rotor-v22-openmv-hover-20261203`  
 硬件：Teensy 4.0、CRSF（Serial5）、DShot300、MPU6050、OpenMV N6
 
-> v23 曾试验 tag-relative yaw 控制；按最新要求，v24/v25 只把 OpenMV `imageYaw` 放到遥测工作台，不加入运动控制。v25 还将 CH7/SG 改为三档模式开关（下自稳、中预留、上视觉锁定），并取消 CH7/CH8 配平。详见 [v24 yaw monitor](CYCLONE_V24_OPENMV_YAW_MONITOR_20261203.md) 与 [v25 SG vision lock](CYCLONE_V25_SG_VISION_LOCK_20261203.md)。
+> v23 曾试验 tag-relative yaw 控制；按最新要求，v24 起只把 OpenMV `imageYaw` 放到遥测工作台，不加入运动控制。v25 将 CH7/SG 改为三档模式开关并取消 CH7/CH8 配平；v26 让中档与下档同为普通自稳，并在视觉锁定时用摇杆调整目标位姿。详见 [v24 yaw monitor](CYCLONE_V24_OPENMV_YAW_MONITOR_20261203.md)、[v25 SG vision lock](CYCLONE_V25_SG_VISION_LOCK_20261203.md) 与 [v26 stick target](CYCLONE_V26_STICK_TARGET_20261203.md)。
 
 ## 1. 串口结论
 
