@@ -123,7 +123,7 @@ python3 tools/cyclone/validate_v24_preflight.py \
 
 波形 31 为原始 `imageYaw`（°）；普通模式状态 52/53 为 confidence/tilt，自旋模式恢复原义。
 
-v25 将 CH7/SG 三档开关作为模式选择：下=自稳，中=预留，上=二维码视觉锁定。CH7/CH8 配平已取消；状态 43 显示模式 0/1/2，状态 44 显示视觉锁定目标高度。v26 进一步让中档与下档同为普通自稳，并在视觉锁定中用摇杆调整目标位姿；普通模式状态 54/55 显示目标 X/Y。
+v25 将 CH7/SG 三档开关作为模式选择：下=自稳，中=预留，上=二维码视觉锁定。CH7/CH8 配平已取消；状态 43 显示模式 0/1/2，状态 44 显示视觉锁定目标高度。v26 进一步让中档与下档同为普通自稳，并在视觉锁定中用摇杆调整目标位姿；普通模式状态 54/55 显示目标 X/Y。v26 由 `applyNormalHoverAtStartup` 在每次启动固化 ID 120=1，断电重启后 CH7 上档视觉锁定仍可用。
 
 ```text
 python3 tools/cyclone/validate_v25_preflight.py \
