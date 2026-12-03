@@ -649,7 +649,7 @@ void controlCyclone() {
       tricopter::Quaternion{q0,q1,q2,q3};
   flightGyroDps=DREHM_REMOTE_MCU ? config.level.gyro({GyroX,GyroY,GyroZ}) :
       tricopter::Vec3{GyroX,GyroY,GyroZ};
-  float visionRollDeg=0, visionPitchDeg=0;
+  float visionRollDeg=0, visionPitchDeg=0, visionYawDeg=0;
 #if DREHM_REMOTE_MCU
   const tricopter::Rotation body(flightAttitude);
   roll_IMU=atan2f(body.by.z,body.bz.z)*tricopter::degrees;
@@ -657,6 +657,7 @@ void controlCyclone() {
   yaw_IMU=body.heading();
   visionRollDeg=roll_IMU;
   visionPitchDeg=pitch_IMU;
+  visionYawDeg=yaw_IMU;
 #endif
   const uint32_t visionAgeUs = static_cast<uint32_t>(config.vision.maxAgeSeconds * 1000000.0f + .5f);
   const bool visionFresh = openMvVision.poseFresh(current_time, visionAgeUs,
@@ -666,7 +667,7 @@ void controlCyclone() {
       armedFly, flightOutput.mode == tricopter::FlightMode::Normal,
       channel_5_pwm >= 1500, flightControl.faulted() || normalYawFaultLatched,
       pilot.spinRequested, pilot.throttle, pilot.roll, pilot.pitch,
-      visionRollDeg, visionPitchDeg, dt, config.vision);
+      visionRollDeg, visionPitchDeg, visionYawDeg, dt, config.vision);
   if (visionHoverOutput.active) {
     // While locked, the sticks trim the tag-relative target inside
     // VisionHover. The visual loop therefore owns roll, pitch and collective;

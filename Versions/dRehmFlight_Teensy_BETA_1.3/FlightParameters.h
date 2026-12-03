@@ -101,7 +101,7 @@ class FlightParameters {
     add(126,"vision_height_gain_1_m",RMP_PARAM_F32,0,10,1.5f);
     add(127,"vision_max_xy_correction",RMP_PARAM_F32,.02,.6,.20f);
     add(128,"vision_max_height_correction",RMP_PARAM_F32,.01,.3,.12f);
-    add(129,"vision_max_tilt_deg",RMP_PARAM_F32,1,45,15);
+    add(129,"vision_max_tilt_deg",RMP_PARAM_F32,1,45,45);
     add(130,"vision_max_position_error_m",RMP_PARAM_F32,.05,2,.35f);
     add(131,"vision_command_slew_1_s",RMP_PARAM_F32,.01,10,1.5f);
     rmp_params_init(&parameters_,definitions_,count,nullptr,nullptr);

@@ -24,7 +24,7 @@ OPENMV_SOURCE = FIRMWARE_DIR / "OpenMVVision.h"
 VISION_HOVER_SOURCE = FIRMWARE_DIR / "VisionHover.h"
 CRSF_SOURCE = FIRMWARE_DIR / "CrsfFlightReceiver.h"
 BUILD = "drehm-cyclone-rotor-v26-stick-target-20261203"
-HEX_SHA256 = "d5eabcba7390f930e3506bafb2fa0b344cd766f0e8922d58bd3467ad4d8cbf8c"
+HEX_SHA256 = "70781aa884b6251218c9af974a7c3159aa237f158d1be305d0c37d1f9967eae7"
 PARAMETER_COUNT = 126
 CHANNEL_COUNT = 32
 STATE_COUNT = 59
@@ -172,6 +172,12 @@ def validate_local_contract():
     _require(vision_hover, 'targetAdjustHeightMps', "firmware stick target adjust")
     _require(vision_hover, 'baseThrottle', "firmware visual collective ownership")
     _require(vision_hover, 'leveledPose', "firmware tilt compensation")
+    _require(vision_hover, 'velocityGain', "firmware vision velocity loop")
+    _require(vision_hover, 'maxVelocityMps', "firmware vision velocity limit")
+    _require(vision_hover, 'targetVelX', "firmware vision position-velocity cascade")
+    _require(vision_hover, 'captureOnArm_', "firmware vision target hold")
+    _require(vision_hover, 'targetYaw_', "firmware vision yaw-decoupled target")
+    _require(vision_hover, 'pitch = pitchDeg * degToRad', "firmware pitch projection sign")
     _require(vision_hover, 'recoverTime_', "firmware vision auto re-lock")
     _require(source, 'visionHoverOutput.baseThrottle', "firmware visual collective ownership")
     _require(source, 'visionTargetX', "firmware normal-mode target X diagnostic")

@@ -28,9 +28,10 @@ static OpenMVVisionPose tiltedAbove(float height, float rollRightDeg,
 static VisionHoverOutput tick(VisionHoverController &c, const OpenMVVisionPose &p,
                               bool fresh, bool high, float throttle, float roll,
                               float pitch, const VisionHoverConfig &cfg,
-                              uint32_t now, float rollDeg=0, float pitchDeg=0) {
+                              uint32_t now, float rollDeg=0, float pitchDeg=0,
+                              float yawDeg=0) {
   return c.update(p, fresh, now, high, true, true, false, false, false,
-                  throttle, roll, pitch, rollDeg, pitchDeg, .01f, cfg);
+                  throttle, roll, pitch, rollDeg, pitchDeg, yawDeg, .01f, cfg);
 }
 
 int main() {
@@ -67,9 +68,36 @@ int main() {
   assert(out.active);
   assert(std::fabs(out.errorX) < .005f && std::fabs(out.errorY) < .005f);
   out = tick(c, tiltedAbove(.75f, 0, 10), true, true, .30f, 0, 0,
-             cfg, 800000, 0, -10.f);
+             cfg, 800000, 0, 10.f);
   assert(out.active);
   assert(std::fabs(out.errorX) < .005f && std::fabs(out.errorY) < .005f);
+
+  // Filtered position derivative feeds the velocity damping term. A tag
+  // moving right must produce positive velocityX and a left roll correction;
+  // a tag moving backward must produce positive velocityY and a forward pitch.
+  for (int i=0; i<20; ++i)
+    out = tick(c, p0, true, true, .30f, 0, 0, cfg, 900000 + i*10000u);
+  for (int i=0; i<10; ++i)
+    out = tick(c, pose(i*.001f, 0, .75f), true, true, .30f, 0, 0,
+               cfg, 1100000 + i*10000u);
+  assert(out.velocityX > .02f && out.rollCorrection < 0);
+  for (int i=0; i<20; ++i)
+    out = tick(c, p0, true, true, .30f, 0, 0, cfg, 1300000 + i*10000u);
+  for (int i=0; i<10; ++i)
+    out = tick(c, pose(0, i*.001f, .75f), true, true, .30f, 0, 0,
+               cfg, 1500000 + i*10000u);
+  assert(out.velocityY > .02f && out.pitchCorrection > 0);
+
+  out = tick(c, p0, false, true, .30f, 0, 0, cfg, 4000000);
+  assert(out.state == VisionHoverState::Lost && !out.active &&
+         out.rollCorrection == 0 && out.pitchCorrection == 0);
+
+  // Lost must recover automatically when the tag returns, without forcing the
+  // pilot to cycle CH7. It resumes the original target after a stable dwell.
+  for (int i = 0; i < 50; ++i)
+    out = tick(c, p0, true, true, .30f, 0, 0, cfg, 4100000 + i * 10000u);
+  assert(out.active && std::fabs(out.targetHeight - .75f) < 1e-6f);
+  assert(std::fabs(out.targetX) < 1e-6f && std::fabs(out.targetY) < 1e-6f);
 
   // Sticks trim the captured tag-relative target and no longer cancel the
   // visual layer. Full right/forward stick moves OpenMV X up and Y down.
@@ -93,15 +121,24 @@ int main() {
     out = tick(c, p0, true, true, .65f, .90f, .90f, cfg, 3000000 + i * 10000u);
   assert(out.active && out.targetX > trimmedX);
 
-  out = tick(c, p0, false, true, .30f, 0, 0, cfg, 4000000);
-  assert(out.state == VisionHoverState::Lost && !out.active &&
-         out.rollCorrection == 0 && out.pitchCorrection == 0);
-
-  // Lost must recover automatically when the tag returns, without forcing the
-  // pilot to cycle CH7. It re-arms and recaptures only after a stable dwell.
-  for (int i = 0; i < 50; ++i)
-    out = tick(c, p0, true, true, .30f, 0, 0, cfg, 4100000 + i * 10000u);
-  assert(out.active && std::fabs(out.targetHeight - .75f) < 1e-6f);
+  // A fixed tag-relative target must rotate into the current heading as the
+  // aircraft yaws; otherwise a yaw change pushes the target around a circle.
+  {
+    VisionHoverController cy;
+    const auto offset = pose(.10f, 0, .75f);
+    auto y = tick(cy, offset, true, true, .30f, 0, 0, cfg, 6000000, 0, 0, 0);
+    for (int i=0; i<20; ++i)
+      y = tick(cy, offset, true, true, .30f, 0, 0, cfg, 6010000 + i*10000u, 0, 0, 0);
+    assert(y.active && std::fabs(y.targetX - .10f) < 1e-6f &&
+           std::fabs(y.targetY) < 1e-6f);
+    y = tick(cy, offset, true, true, .30f, 0, 0, cfg, 6300000, 0, 0, 90.f);
+    assert(y.active);
+    assert(std::fabs(y.targetX) < 1e-4f);
+    assert(std::fabs(y.targetY - .10f) < 1e-4f);
+    y = tick(cy, offset, true, true, .30f, 0, 0, cfg, 6400000, 0, 0, 0);
+    assert(std::fabs(y.targetX - .10f) < 1e-4f &&
+           std::fabs(y.targetY) < 1e-4f);
+  }
 
   // CH7 middle/down is a level, not a toggle: it immediately disables the
   // visual layer, clears the target, and returns to the ordinary attitude loop.

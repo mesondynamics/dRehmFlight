@@ -26,6 +26,12 @@ struct VisionHoverConfig {
   float targetAdjustHeightMps = .12f;
   float maxTargetOffsetM = 1.0f;
   float maxTargetHeightOffsetM = .8f;
+  // Cascaded position -> velocity controller, following the same structure
+  // as mature flight stacks: position error creates a velocity target, and
+  // the filtered vision velocity forms the inner velocity loop.
+  float maxVelocityMps = .35f;
+  float velocityGain = 1.5f;
+  float velocityFilterHz = 3.0f;
 
   bool valid() const {
     return std::isfinite(minConfidence) && minConfidence >= 0 && minConfidence <= 1 &&
@@ -49,7 +55,12 @@ struct VisionHoverConfig {
            targetAdjustHeightMps <= 1 && std::isfinite(maxTargetOffsetM) &&
            maxTargetOffsetM >= 0 && maxTargetOffsetM <= 2 &&
            std::isfinite(maxTargetHeightOffsetM) &&
-           maxTargetHeightOffsetM >= 0 && maxTargetHeightOffsetM <= 2;
+           maxTargetHeightOffsetM >= 0 && maxTargetHeightOffsetM <= 2 &&
+           std::isfinite(maxVelocityMps) && maxVelocityMps > 0 &&
+           maxVelocityMps <= 1 && std::isfinite(velocityGain) &&
+           velocityGain >= 0 && velocityGain <= 10 &&
+           std::isfinite(velocityFilterHz) && velocityFilterHz >= .5f &&
+           velocityFilterHz <= 20;
   }
 };
 
@@ -71,6 +82,7 @@ struct VisionHoverOutput {
   float throttleCorrection = 0;
   float targetX = 0, targetY = 0, targetHeight = 0;
   float baseThrottle = 0;
+  float velocityX = 0, velocityY = 0;
   float errorX = 0, errorY = 0, errorHeight = 0;
   uint32_t transitionCount = 0;
 };
@@ -83,6 +95,10 @@ class VisionHoverController {
     armingTime_ = validTime_ = recoverTime_ = 0;
     targetX_ = targetY_ = targetHeight_ = baseThrottle_ = 0;
     originX_ = originY_ = originHeight_ = 0;
+    velocityX_ = velocityY_ = 0;
+    haveVelocity_ = false;
+    captureOnArm_ = true;
+    targetYaw_ = 0;
     rollCorrection_ = pitchCorrection_ = throttleCorrection_ = 0;
     ++transitionCount_;
   }
@@ -96,6 +112,10 @@ class VisionHoverController {
     armingTime_ = validTime_ = recoverTime_ = 0;
     targetX_ = targetY_ = targetHeight_ = baseThrottle_ = 0;
     originX_ = originY_ = originHeight_ = 0;
+    velocityX_ = velocityY_ = 0;
+    haveVelocity_ = false;
+    captureOnArm_ = true;
+    targetYaw_ = 0;
     rollCorrection_ = pitchCorrection_ = throttleCorrection_ = 0;
     if (changed) ++transitionCount_;
   }
@@ -108,7 +128,7 @@ class VisionHoverController {
                            bool normalMode, bool cut, bool fault,
                            bool spinRequested, float pilotThrottle,
                            float pilotRoll, float pilotPitch, float rollDeg,
-                           float pitchDeg, float dt,
+                           float pitchDeg, float yawDeg, float dt,
                            const VisionHoverConfig &cfg) {
     (void)nowUs;
     // The camera is body-mounted, so pitching/rolling moves the tag in the
@@ -147,6 +167,7 @@ class VisionHoverController {
 
     if (rising) {
       recoverTime_ = 0;
+      captureOnArm_ = true;
       if (poseFresh) {
         state_ = VisionHoverState::Arming;
         armingTime_ = validTime_ = 0;
@@ -170,6 +191,7 @@ class VisionHoverController {
         if (recoverTime_ >= cfg.validDwellSeconds) {
           state_ = VisionHoverState::Arming;
           armingTime_ = validTime_ = recoverTime_ = 0;
+          captureOnArm_ = false; // resume the original target, do not chase a new one
           ++transitionCount_;
         }
       } else {
@@ -182,14 +204,18 @@ class VisionHoverController {
       if (poseFresh && usablePose(pose, cfg)) {
         validTime_ += step;
         if (validTime_ >= cfg.validDwellSeconds) {
-          targetX_ = originX_ = pose.x;
-          targetY_ = originY_ = pose.y;
-          targetHeight_ = originHeight_ = pose.height;
+          if (captureOnArm_) {
+            targetX_ = originX_ = pose.x;
+            targetY_ = originY_ = pose.y;
+            targetHeight_ = originHeight_ = pose.height;
+            targetYaw_ = yawDeg;
+            out.justCaptured = true;
+          }
           baseThrottle_ = pilotThrottle;
+          resetVelocity(pose, nowUs);
           state_ = VisionHoverState::Active;
           clearCorrections();
           ++transitionCount_;
-          out.justCaptured = true;
         }
       } else {
         validTime_ = 0;
@@ -202,19 +228,32 @@ class VisionHoverController {
       }
     }
 
+    float displayTargetX = targetX_, displayTargetY = targetY_;
     if (state_ == VisionHoverState::Active) {
+      // The target is stored in the capture-frame. Rotate it into the current
+      // heading before forming the error, so yaw motion does not rotate a
+      // fixed tag-relative position into a circular orbit.
+      float dyawDeg = yawDeg - targetYaw_;
+      if (dyawDeg > 180) dyawDeg -= 360;
+      if (dyawDeg < -180) dyawDeg += 360;
+      const float dyaw = dyawDeg * .017453292519943295f;
+      const float cy = std::cos(dyaw), sy = std::sin(dyaw);
+      float targetX = targetX_ * cy - targetY_ * sy;
+      float targetY = targetX_ * sy + targetY_ * cy;
+
       if (!poseFresh || !usablePose(pose, cfg)) {
         state_ = VisionHoverState::Lost;
         recoverTime_ = 0;
         clearCorrections();
         ++transitionCount_;
-      } else if (std::fabs(pose.x - targetX_) > cfg.maxPositionErrorM ||
-                 std::fabs(pose.y - targetY_) > cfg.maxPositionErrorM ||
+      } else if (std::fabs(pose.x - targetX) > cfg.maxPositionErrorM ||
+                 std::fabs(pose.y - targetY) > cfg.maxPositionErrorM ||
                  std::fabs(pose.height - targetHeight_) > cfg.maxPositionErrorM) {
         state_ = VisionHoverState::Cancelled;
         clearCorrections();
         ++transitionCount_;
       } else {
+        updateVelocity(pose, nowUs, cfg);
         // Tag-relative target trim. Body +roll (right) increases OpenMV X;
         // body +pitch (forward) decreases OpenMV Y. Throttle above the
         // captured hover throttle raises the target height.
@@ -222,20 +261,28 @@ class VisionHoverController {
         const float adjustPitch = deadband(pilotPitch, cfg.targetAdjustDeadband);
         const float adjustHeight =
             deadband(pilotThrottle - baseThrottle_, cfg.targetAdjustDeadband);
-        targetX_ = clamp(targetX_ + adjustRoll * cfg.targetAdjustXYMps * step,
-                          originX_ - cfg.maxTargetOffsetM,
-                          originX_ + cfg.maxTargetOffsetM);
-        targetY_ = clamp(targetY_ - adjustPitch * cfg.targetAdjustXYMps * step,
-                          originY_ - cfg.maxTargetOffsetM,
-                          originY_ + cfg.maxTargetOffsetM);
+        targetX += adjustRoll * cfg.targetAdjustXYMps * step;
+        targetY -= adjustPitch * cfg.targetAdjustXYMps * step;
+        // Convert the trimmed current-frame target back to the capture frame
+        // and apply the offset limits there.
+        const float captureX = targetX * cy + targetY * sy;
+        const float captureY = -targetX * sy + targetY * cy;
+        targetX_ = clamp(captureX, originX_ - cfg.maxTargetOffsetM,
+                         originX_ + cfg.maxTargetOffsetM);
+        targetY_ = clamp(captureY, originY_ - cfg.maxTargetOffsetM,
+                         originY_ + cfg.maxTargetOffsetM);
+        targetX = targetX_ * cy - targetY_ * sy;
+        targetY = targetX_ * sy + targetY_ * cy;
         const float lowHeight =
             std::fmax(.10f, originHeight_ - cfg.maxTargetHeightOffsetM);
         targetHeight_ = clamp(
             targetHeight_ + adjustHeight * cfg.targetAdjustHeightMps * step,
             lowHeight, originHeight_ + cfg.maxTargetHeightOffsetM);
+        displayTargetX = targetX;
+        displayTargetY = targetY;
 
-        const float errorX = pose.x - targetX_;
-        const float errorY = pose.y - targetY_;
+        const float errorX = pose.x - targetX;
+        const float errorY = pose.y - targetY;
         const float errorHeight = targetHeight_ - pose.height;
         // Measured mounting at imageYaw=0:
         //   body +X (forward) -> OpenMV Y decreases
@@ -243,10 +290,21 @@ class VisionHoverController {
         // Therefore +X error means the aircraft is right of target (correct
         // with left/negative roll), and +Y error means it is behind target
         // (correct with forward/positive pitch).
-        const float requestedRoll = clamp(-errorX * cfg.rollGainPerM,
-                                          -cfg.maxXYCorrection, cfg.maxXYCorrection);
-        const float requestedPitch = clamp(errorY * cfg.pitchGainPerM,
-                                           -cfg.maxXYCorrection, cfg.maxXYCorrection);
+        // Position P creates a velocity target; the filtered vision velocity
+        // closes the inner loop. The existing per-metre gains are scaled by
+        // .2 so their tuned 4.0 default maps to a 0.8/s position gain.
+        const float targetVelX = clamp(
+            -errorX * (cfg.rollGainPerM * .2f),
+            -cfg.maxVelocityMps, cfg.maxVelocityMps);
+        const float targetVelY = clamp(
+            -errorY * (cfg.pitchGainPerM * .2f),
+            -cfg.maxVelocityMps, cfg.maxVelocityMps);
+        const float requestedRoll = clamp(
+            (targetVelX - velocityX_) * cfg.velocityGain,
+            -cfg.maxXYCorrection, cfg.maxXYCorrection);
+        const float requestedPitch = clamp(
+            -(targetVelY - velocityY_) * cfg.velocityGain,
+            -cfg.maxXYCorrection, cfg.maxXYCorrection);
         const float requestedThrottle = clamp(errorHeight * cfg.heightGainPerM,
                                               -cfg.maxHeightCorrection,
                                               cfg.maxHeightCorrection);
@@ -259,14 +317,16 @@ class VisionHoverController {
         out.errorX = errorX;
         out.errorY = errorY;
         out.errorHeight = errorHeight;
+        out.velocityX = velocityX_;
+        out.velocityY = velocityY_;
       }
     }
 
     out.state = state_;
     out.active = state_ == VisionHoverState::Active;
     out.transitionCount = transitionCount_;
-    out.targetX = targetX_;
-    out.targetY = targetY_;
+    out.targetX = displayTargetX;
+    out.targetY = displayTargetY;
     out.targetHeight = targetHeight_;
     out.baseThrottle = baseThrottle_;
     out.rollCorrection = rollCorrection_;
@@ -290,6 +350,35 @@ class VisionHoverController {
     if (target < value - maxStep) return value - maxStep;
     return target;
   }
+  void resetVelocity(const OpenMVVisionPose &pose, uint32_t nowUs) {
+    velocityX_ = velocityY_ = 0;
+    lastVisionX_ = pose.x;
+    lastVisionY_ = pose.y;
+    lastVisionUs_ = pose.receivedUs ? pose.receivedUs : nowUs;
+    haveVelocity_ = true;
+  }
+  void updateVelocity(const OpenMVVisionPose &pose, uint32_t nowUs,
+                      const VisionHoverConfig &cfg) {
+    const uint32_t stamp = pose.receivedUs ? pose.receivedUs : nowUs;
+    if (!haveVelocity_) {
+      resetVelocity(pose, nowUs);
+      return;
+    }
+    if (stamp == lastVisionUs_) return;
+    const float dt = (stamp - lastVisionUs_) * .000001f;
+    if (!(dt > .005f && dt < .2f)) {
+      resetVelocity(pose, nowUs);
+      return;
+    }
+    const float rawX = (pose.x - lastVisionX_) / dt;
+    const float rawY = (pose.y - lastVisionY_) / dt;
+    const float alpha = clamp(6.283185307f * cfg.velocityFilterHz * dt, 0, 1);
+    velocityX_ += alpha * (rawX - velocityX_);
+    velocityY_ += alpha * (rawY - velocityY_);
+    lastVisionX_ = pose.x;
+    lastVisionY_ = pose.y;
+    lastVisionUs_ = stamp;
+  }
   static OpenMVVisionPose leveledPose(const OpenMVVisionPose &pose,
                                       float rollDeg, float pitchDeg) {
     OpenMVVisionPose out = pose;
@@ -297,7 +386,7 @@ class VisionHoverController {
       return out;
     constexpr float degToRad = .017453292519943295f;
     const float roll = rollDeg * degToRad;
-    const float pitch = -pitchDeg * degToRad; // logged pitch positive is nose-up
+    const float pitch = pitchDeg * degToRad; // logged pitch positive is nose-down/forward
     const float z = std::isfinite(pose.z) && pose.z > .01f ? pose.z : pose.height;
     const float cr = std::cos(roll), sr = std::sin(roll);
     const float cp = std::cos(pitch), sp = std::sin(pitch);
@@ -325,6 +414,12 @@ class VisionHoverController {
   float armingTime_ = 0, validTime_ = 0, recoverTime_ = 0;
   float targetX_ = 0, targetY_ = 0, targetHeight_ = 0, baseThrottle_ = 0;
   float originX_ = 0, originY_ = 0, originHeight_ = 0;
+  float targetYaw_ = 0;
+  float velocityX_ = 0, velocityY_ = 0;
+  float lastVisionX_ = 0, lastVisionY_ = 0;
+  uint32_t lastVisionUs_ = 0;
+  bool haveVelocity_ = false;
+  bool captureOnArm_ = true;
   float rollCorrection_ = 0, pitchCorrection_ = 0, throttleCorrection_ = 0;
   uint32_t transitionCount_ = 0;
 };
