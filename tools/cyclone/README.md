@@ -113,4 +113,12 @@ python3 tools/cyclone/validate_v23_preflight.py \
   --hex build/cyclone-v23-openmv-yaw-20261203/dRehmFlight_Teensy_BETA_1.3.ino.hex
 ```
 
-普通模式状态 52/53 显示 yaw 误差/速率目标；自旋模式恢复原义。视觉 yaw 只在 CH9 视觉悬停 Active 时生效。
+v24 只显示 OpenMV yaw，不把 yaw 加入控制：
+
+```text
+python3 tools/cyclone/validate_v24_preflight.py \
+  preflight-parameters.json --hello hello.json \
+  --hex build/cyclone-v24-openmv-yaw-monitor-20261203/dRehmFlight_Teensy_BETA_1.3.ino.hex
+```
+
+波形 31 为原始 `imageYaw`（°）；普通模式状态 52/53 为 confidence/tilt，自旋模式恢复原义。
