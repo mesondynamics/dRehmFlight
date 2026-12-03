@@ -27,6 +27,7 @@ TRANSVERSE_LEAD_AB_BUILD = "drehm-cyclone-rotor-v21-transverse-lead-ab-20261203"
 OPENMV_HOVER_BUILD = "drehm-cyclone-rotor-v22-openmv-hover-20261203"
 OPENMV_YAW_BUILD = "drehm-cyclone-rotor-v23-openmv-yaw-20261203"
 OPENMV_YAW_MONITOR_BUILD = "drehm-cyclone-rotor-v24-openmv-yaw-monitor-20261203"
+SG_VISION_LOCK_BUILD = "drehm-cyclone-rotor-v25-sg-vision-lock-20261203"
 XY_TRIM_BUILDS = (XY_TRIM_BUILD, XY_TRIM_5DEG_BUILD, HOVER_STARTUP_BUILD, SPIN_ENTRY_16_BUILD,
                   S1_DIRECT_BUILD, SPIN_RAMP_LASER_BUILD, TRANSVERSE_AB_BUILD,
                   TRANSVERSE_LEAD_AB_BUILD)
@@ -40,7 +41,7 @@ SUPPORTED_BUILDS = (BUILD, "drehm-cyclone-rotor-v3-entry-20261105",
                     "drehm-cyclone-rotor-v10-arm-guard-20261119",
                     "drehm-cyclone-rotor-v11-entry-888-20261119",
                     "drehm-cyclone-rotor-v12-dshot-resolution-20261119", HOVER_SLOPE_BUILD,
-                    *XY_TRIM_BUILDS, OPENMV_HOVER_BUILD, OPENMV_YAW_BUILD, OPENMV_YAW_MONITOR_BUILD)
+                    *XY_TRIM_BUILDS, OPENMV_HOVER_BUILD, OPENMV_YAW_BUILD, OPENMV_YAW_MONITOR_BUILD, SG_VISION_LOCK_BUILD)
 CHANNELS = (
     "S1_us", "servo_us", "mode", "phase_deg", "roll_input_us",
     "pitch_input_us", "heading_deg", "reference_deg", "target_rate_dps",
@@ -174,7 +175,7 @@ def summarize(session, start, end, build=None):
     if layout_build not in SUPPORTED_BUILDS:
         raise ValueError("Unknown firmware identity for waveform decoding")
     channels = CHANNELS
-    if layout_build == OPENMV_YAW_MONITOR_BUILD:
+    if layout_build in (OPENMV_YAW_MONITOR_BUILD, SG_VISION_LOCK_BUILD):
         channels = OPENMV_YAW_MONITOR_CHANNELS
     elif layout_build in (OPENMV_HOVER_BUILD, OPENMV_YAW_BUILD):
         channels = OPENMV_HOVER_CHANNELS

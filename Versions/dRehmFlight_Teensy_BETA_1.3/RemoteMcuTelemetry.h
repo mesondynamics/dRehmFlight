@@ -7,12 +7,12 @@
 
 namespace remote_mcu {
 constexpr unsigned channelCount = 32; // RemoteMCU v0.3 hard limit (agent + web). v22/v23 reserve 28..31 for OpenMV pose.
-// v24 keeps 59 states; normal mode reuses states 52/53 for OpenMV confidence
-// and pose tilt, while spin modes retain their original meanings. Channel 31
-// is the raw OpenMV image-yaw angle for coordinate/polarity verification.
+// v25 keeps 59 states. State 43 is the CH7 SG mode (0 down, 1 middle,
+// 2 vision lock); state 44 is the captured vision target height. States 52/53
+// remain confidence/tilt in normal mode. Channel 31 is raw OpenMV imageYaw.
 constexpr unsigned stateCount = 59;
 static_assert(8+stateCount*8+RMP_HEADER_SIZE+4<=512,"STATE must fit one nonblocking USB buffer");
-constexpr const char *buildId = "drehm-cyclone-rotor-v24-openmv-yaw-monitor-20261203";
+constexpr const char *buildId = "drehm-cyclone-rotor-v25-sg-vision-lock-20261203";
 
 struct Snapshot {
   float values[channelCount];

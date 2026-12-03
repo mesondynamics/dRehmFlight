@@ -63,7 +63,7 @@ class VisionHoverController {
  public:
   void reset() {
     state_ = VisionHoverState::Disabled;
-    lastButtonHigh_ = false;
+    lastSwitchHigh_ = lastContext_ = false;
     armingTime_ = validTime_ = 0;
     targetX_ = targetY_ = targetHeight_ = baseThrottle_ = 0;
     rollCorrection_ = pitchCorrection_ = throttleCorrection_ = 0;
@@ -81,8 +81,11 @@ class VisionHoverController {
     if (changed) ++transitionCount_;
   }
 
+  // switchHigh is the CH7 three-position switch: high (up) selects QR vision
+  // lock; middle/down abort the visual layer. It is a level, not a momentary
+  // button, so releasing the switch immediately returns to self-stabilize.
   VisionHoverOutput update(const OpenMVVisionPose &pose, bool poseFresh,
-                           uint32_t nowUs, bool buttonHigh, bool armed,
+                           uint32_t nowUs, bool switchHigh, bool armed,
                            bool normalMode, bool cut, bool fault,
                            bool spinRequested, float pilotThrottle,
                            float pilotRoll, float pilotPitch, float dt,
@@ -93,25 +96,32 @@ class VisionHoverController {
     out.transitionCount = transitionCount_;
     out.poseFresh = poseFresh;
     const float step = std::isfinite(dt) && dt > 0 && dt <= .01f ? dt : .0005f;
-    const bool rising = buttonHigh && !lastButtonHigh_;
-    lastButtonHigh_ = buttonHigh;
 
     const bool context = cfg.enabled && cfg.valid() && armed && normalMode && !cut &&
                          !fault && !spinRequested && std::isfinite(pilotThrottle) &&
                          pilotThrottle >= .06f;
+    const bool contextRising = context && !lastContext_;
+    lastContext_ = context;
     if (!context) {
+      lastSwitchHigh_ = switchHigh;
       abort();
       out.state = state_;
       out.transitionCount = transitionCount_;
       return out;
     }
+    if (!switchHigh) {
+      lastSwitchHigh_ = false;
+      abort();
+      out.state = state_;
+      out.transitionCount = transitionCount_;
+      return out;
+    }
+    const bool rising = (switchHigh && !lastSwitchHigh_) ||
+                        (contextRising && switchHigh);
+    lastSwitchHigh_ = switchHigh;
 
     if (rising) {
-      if (state_ == VisionHoverState::Active) {
-        state_ = VisionHoverState::Cancelled;
-        clearCorrections();
-        ++transitionCount_;
-      } else if (poseFresh) {
+      if (poseFresh) {
         state_ = VisionHoverState::Arming;
         armingTime_ = validTime_ = 0;
         ++transitionCount_;
@@ -166,12 +176,15 @@ class VisionHoverController {
         const float errorX = pose.x - targetX_;
         const float errorY = pose.y - targetY_;
         const float errorHeight = targetHeight_ - pose.height;
-        const float requestedRoll = clamp(errorX * cfg.rollGainPerM,
+        // Measured mounting at imageYaw=0:
+        //   body +X (forward) -> OpenMV Y decreases
+        //   body +Y (left)    -> OpenMV X decreases
+        // Therefore +X error means the aircraft is right of target (correct
+        // with left/negative roll), and +Y error means it is behind target
+        // (correct with forward/positive pitch).
+        const float requestedRoll = clamp(-errorX * cfg.rollGainPerM,
                                           -cfg.maxXYCorrection, cfg.maxXYCorrection);
-        // The OpenMV frame is image-right/image-down. With the documented
-        // forward-facing top of the image, image-down is body-backward, so a
-        // positive y error requires a negative pitch command.
-        const float requestedPitch = clamp(-errorY * cfg.pitchGainPerM,
+        const float requestedPitch = clamp(errorY * cfg.pitchGainPerM,
                                            -cfg.maxXYCorrection, cfg.maxXYCorrection);
         const float requestedThrottle = clamp(errorHeight * cfg.heightGainPerM,
                                               -cfg.maxHeightCorrection,
@@ -225,7 +238,8 @@ class VisionHoverController {
   }
 
   VisionHoverState state_ = VisionHoverState::Disabled;
-  bool lastButtonHigh_ = false;
+  bool lastSwitchHigh_ = false;
+  bool lastContext_ = false;
   float armingTime_ = 0, validTime_ = 0;
   float targetX_ = 0, targetY_ = 0, targetHeight_ = 0, baseThrottle_ = 0;
   float rollCorrection_ = 0, pitchCorrection_ = 0, throttleCorrection_ = 0;

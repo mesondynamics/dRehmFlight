@@ -38,8 +38,8 @@ int main() {
     out = c.update(moved, true, 300000 + i * 10000u, true, true, true,
                    false, false, false, .30f, 0, 0, .01f, cfg);
   assert(out.active);
-  assert(out.rollCorrection > 0);
-  assert(out.pitchCorrection < 0);
+  assert(out.rollCorrection < 0);
+  assert(out.pitchCorrection > 0);
   assert(out.throttleCorrection > 0);
 
   out = c.update(moved, false, 700000, true, true, true, false, false,
@@ -74,5 +74,11 @@ int main() {
                  false, .30f, .30f, 0, .01f, cfg);
   assert(out.state == VisionHoverState::Cancelled && !out.active);
 
-  std::puts("Vision hover arming, target capture, bounded correction, loss and pilot takeover passed");
+  // CH7 down/middle is a level, not a toggle: it must immediately disable the
+  // visual layer and leave the ordinary attitude loop in control.
+  out = c.update(p0, true, 1310000, false, true, true, false, false,
+                 false, .30f, 0, 0, .01f, cfg);
+  assert(out.state == VisionHoverState::Disabled && !out.active);
+
+  std::puts("Vision hover arming, target capture, measured-axis correction, level-switch exit, loss and pilot takeover passed");
 }

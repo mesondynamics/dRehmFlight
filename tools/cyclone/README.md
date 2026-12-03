@@ -122,3 +122,5 @@ python3 tools/cyclone/validate_v24_preflight.py \
 ```
 
 波形 31 为原始 `imageYaw`（°）；普通模式状态 52/53 为 confidence/tilt，自旋模式恢复原义。
+
+v25 将 CH7/SG 三档开关作为模式选择：下=自稳，中=预留，上=二维码视觉锁定。CH7/CH8 配平已取消；状态 43 显示模式 0/1/2，状态 44 显示视觉锁定目标高度。

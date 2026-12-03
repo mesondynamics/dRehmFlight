@@ -19,6 +19,8 @@ OPENMV_YAW_PROFILE = ('cyclone-v23-openmv-yaw-flight.json',
                       'cyclone-v23-openmv-yaw-device.json')
 OPENMV_YAW_MONITOR_PROFILE = ('cyclone-v24-openmv-yaw-monitor-flight.json',
                               'cyclone-v24-openmv-yaw-monitor-device.json')
+SG_VISION_LOCK_PROFILE = ('cyclone-v25-sg-vision-lock-flight.json',
+                          'cyclone-v25-sg-vision-lock-device.json')
 PROFILE_FILES = {
     'v12': ('cyclone-rotor-flight.json', 'cyclone-rotor-device.json'),
     'v13': ('cyclone-v13-hover-slope-flight.json', 'cyclone-v13-hover-slope-device.json'),
@@ -33,6 +35,7 @@ PROFILE_FILES = {
     'v22': OPENMV_HOVER_PROFILE,
     'v23': OPENMV_YAW_PROFILE,
     'v24': OPENMV_YAW_MONITOR_PROFILE,
+    'v25': SG_VISION_LOCK_PROFILE,
 }
 PARAMETER_IDS = set(range(1, 19)) | set(range(20, 29)) | set(range(30, 57)) | set(range(60, 118))
 CURRENT_PARAMETER_IDS = PARAMETER_IDS | {118}
@@ -40,6 +43,7 @@ V21_PARAMETER_IDS = CURRENT_PARAMETER_IDS | {119}
 V22_PARAMETER_IDS = V21_PARAMETER_IDS | set(range(120, 132))
 V23_PARAMETER_IDS = V22_PARAMETER_IDS
 V24_PARAMETER_IDS = V22_PARAMETER_IDS
+V25_PARAMETER_IDS = V22_PARAMETER_IDS
 
 
 def check(condition, message):
@@ -70,11 +74,12 @@ def validate(profiles, version='v12'):
                      'wave_windows', 'channels', 'cards', 'parameters', 'parameter_mode'}, 'Application fields')
     check(a['target_profile'] == 'teensy40-usb', 'Target profile mismatch')
     check(1 <= a['window_seconds'] <= 30 and a['wave_layout'] in ('stack', 'columns'), 'Wave layout')
-    parameter_ids = (V24_PARAMETER_IDS if version == 'v24' else
-                     (V23_PARAMETER_IDS if version == 'v23' else
-                      (V22_PARAMETER_IDS if version == 'v22' else
-                       (V21_PARAMETER_IDS if version == 'v21' else
-                        (CURRENT_PARAMETER_IDS if version == 'v20' else PARAMETER_IDS)))))
+    parameter_ids = (V25_PARAMETER_IDS if version == 'v25' else
+                     (V24_PARAMETER_IDS if version == 'v24' else
+                      (V23_PARAMETER_IDS if version == 'v23' else
+                       (V22_PARAMETER_IDS if version == 'v22' else
+                        (V21_PARAMETER_IDS if version == 'v21' else
+                         (CURRENT_PARAMETER_IDS if version == 'v20' else PARAMETER_IDS))))))
     for key, ids in [('channels', set(range(32))), ('cards', set(range(1, 60))), ('parameters', parameter_ids)]:
         items = a[key]
         check(len(items) == len(ids) and {v['id'] for v in items} == ids, f'{key}: IDs/count mismatch')
@@ -100,24 +105,24 @@ def validate(profiles, version='v12'):
               set(w['channels']) <= set(range(32)), 'Unknown/duplicate waveform channel')
     check(set(d) == {'kind', 'target_profile', 'application_profile', 'gateway_ip'}, 'Device fields')
     app_id_suffix, gateway = (('v7', '192.168.0.62') if version == 'v12' else
-                              (version, '192.168.0.128' if version in ('v23', 'v24') else '192.168.0.134'))
+                              (version, '192.168.0.128' if version in ('v23', 'v24', 'v25') else '192.168.0.134'))
     check(app['id'] == f'drehmflight-cyclone-rotor-{app_id_suffix}' and
           device['id'] == f'drehmflight-cyclone-rotor-device-{app_id_suffix}', 'Profile version mismatch')
     check(d == {'kind': 'device', 'target_profile': a['target_profile'],
                 'application_profile': app['id'], 'gateway_ip': gateway}, 'Device references')
-    if version in ('v13', 'v14', 'v15', 'v18', 'v20', 'v21', 'v22', 'v23', 'v24'):
+    if version in ('v13', 'v14', 'v15', 'v18', 'v20', 'v21', 'v22', 'v23', 'v24', 'v25'):
         channels = {c['id']: c for c in a['channels']}
         units = {3: '°', 11: 'g', 12: '码', 13: 'g', 14: 'g', 22: 'g'}
-        if version in ('v14', 'v15', 'v18', 'v20', 'v21', 'v22', 'v23', 'v24'):
-            units.update({26: ('µs / N·m', 3), 27: ('µs / N·m', 3)} if version in ('v21', 'v22', 'v23', 'v24') else {26: 'µs', 27: 'µs'})
-            if version in ('v22', 'v23', 'v24'):
-                units.update({28: 'm', 29: 'm', 30: 'm', 31: ('°', 2) if version == 'v24' else '' })
+        if version in ('v14', 'v15', 'v18', 'v20', 'v21', 'v22', 'v23', 'v24', 'v25'):
+            units.update({26: ('µs / N·m', 3), 27: ('µs / N·m', 3)} if version in ('v21', 'v22', 'v23', 'v24', 'v25') else {26: 'µs', 27: 'µs'})
+            if version in ('v22', 'v23', 'v24', 'v25'):
+                units.update({28: 'm', 29: 'm', 30: 'm', 31: ('°', 2) if version in ('v24', 'v25') else '' })
                 # The four OpenMV channels are all recorded in the timing/vision window.
                 for channel in (28, 29, 30, 31):
                     check(channels[channel]['visible'] and any(channel in w['channels'] for w in windows),
                           f'{version} OpenMV channel visibility/window mismatch')
             for card in a['cards']:
-                if card['id'] in (43, 44):
+                if version != 'v25' and card['id'] in (43, 44):
                     check(card['unit'] == '°' and card['enabled'], 'Trim offset card unit/visibility')
         for channel, expected in units.items():
             unit = expected[0] if isinstance(expected, tuple) else expected
@@ -183,11 +188,12 @@ def main():
         validate(profiles, args.version)
         result = install(args.agent, profiles, args.select) if args.install else {
             'validation': 'passed', 'channels': 32, 'states': 59,
-            'parameters': len(V24_PARAMETER_IDS if args.version == 'v24' else
-                              (V23_PARAMETER_IDS if args.version == 'v23' else
-                               (V22_PARAMETER_IDS if args.version == 'v22' else
-                                (V21_PARAMETER_IDS if args.version == 'v21' else
-                                 (CURRENT_PARAMETER_IDS if args.version == 'v20' else PARAMETER_IDS))))),
+            'parameters': len(V25_PARAMETER_IDS if args.version == 'v25' else
+                              (V24_PARAMETER_IDS if args.version == 'v24' else
+                               (V23_PARAMETER_IDS if args.version == 'v23' else
+                                (V22_PARAMETER_IDS if args.version == 'v22' else
+                                 (V21_PARAMETER_IDS if args.version == 'v21' else
+                                  (CURRENT_PARAMETER_IDS if args.version == 'v20' else PARAMETER_IDS)))))),
             'windows': 8, 'agent_contacted': False}
         print(json.dumps(result, ensure_ascii=False, indent=2))
     except (ValueError, KeyError, OSError, HTTPError, URLError) as error:

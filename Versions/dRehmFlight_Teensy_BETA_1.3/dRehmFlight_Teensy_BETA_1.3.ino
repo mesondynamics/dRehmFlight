@@ -263,8 +263,13 @@ const int laserSyncPin = 14;
 const int openMvVisionRxPin = 16;
 const int openMvVisionTxPin = 17;
 constexpr uint32_t openMvVisionBaud = 460800;
-constexpr unsigned openMvHoverButtonChannelIndex = 8; // CRSF CH9
-constexpr unsigned openMvHoverButtonHighUs = 1700;
+// CH7/SG three-position mode switch:
+//   1000 us (down)  = self-stabilize/manual
+//   1500 us (middle)= reserved
+//   2000 us (up)    = QR vision lock
+constexpr unsigned openMvModeChannelIndex = 6; // CRSF CH7
+constexpr unsigned openMvModeDownMaxUs = 1250;
+constexpr unsigned openMvModeUpMinUs = 1750;
 static_assert(openMvVisionRxPin != servo1Pin && openMvVisionRxPin != servo2Pin &&
               openMvVisionRxPin != servo3Pin && openMvVisionRxPin != laserSyncPin,
               "OpenMV RX overlaps an active actuator pin");
@@ -615,14 +620,20 @@ void loop() {
 
 
 
-bool openMvHoverButtonHigh() {
+// 0 = down/self-stabilize, 1 = middle/reserved, 2 = up/QR vision lock.
+int openMvMode() {
 #if defined USE_CRSF_RX
-  return crsfChannelsReady && crsfLinkUp && !crsfFailsafe &&
-         crsfInputChannelsUs[openMvHoverButtonChannelIndex] >= openMvHoverButtonHighUs;
+  if (!crsfChannelsReady || !crsfLinkUp || crsfFailsafe) return 0;
+  const unsigned us = crsfInputChannelsUs[openMvModeChannelIndex];
+  if (us >= openMvModeUpMinUs) return 2;
+  if (us <= openMvModeDownMaxUs) return 0;
+  return 1;
 #else
-  return false;
+  return 0;
 #endif
 }
+
+bool openMvVisionRequested() { return openMvMode() == 2; }
 
 void controlCyclone() {
   tricopter::PilotInput pilot = tricopter::pilotInput(
@@ -638,7 +649,7 @@ void controlCyclone() {
   const bool visionFresh = openMvVision.poseFresh(current_time, visionAgeUs,
                                                    config.vision.minConfidence);
   visionHoverOutput = visionHover.update(
-      openMvVision.latest(), visionFresh, current_time, openMvHoverButtonHigh(),
+      openMvVision.latest(), visionFresh, current_time, openMvVisionRequested(),
       armedFly, flightOutput.mode == tricopter::FlightMode::Normal,
       channel_5_pwm >= 1500, flightControl.faulted() || normalYawFaultLatched,
       pilot.spinRequested, pilot.throttle, pilot.roll, pilot.pitch, dt, config.vision);
@@ -668,17 +679,12 @@ void controlCyclone() {
     {0.01f*Kp_pitch_angle, 0.01f*Ki_pitch_angle, 0.01f*Kd_pitch_angle},
     {0.01f*Kp_yaw, 0.01f*Ki_yaw, 0.01f*Kd_yaw}};
 #endif
-  tricopter::NormalSliderTrim sliders{};
-#if DREHM_REMOTE_MCU && defined(USE_CRSF_RX)
-  if (crsfChannelsReady && crsfLinkUp && !crsfFailsafe)
-    sliders=tricopter::normalSliderTrim(crsfInputChannelsUs[6],crsfInputChannelsUs[7]);
-#endif
   const uint32_t previousFaultCount=flightControl.faultCount();
   flightOutput = flightControl.step(pilot, flightAttitude, flightGyroDps, dt,
       armedFly, channel_5_pwm >= 1500, imuSampleHealthy && imuFusionHealthy, gains,
       DREHM_REMOTE_MCU ? &config.spin : nullptr,
       DREHM_REMOTE_MCU ? &config.reference : nullptr,
-      DREHM_REMOTE_MCU ? &config.safety : nullptr, sliders);
+      DREHM_REMOTE_MCU ? &config.safety : nullptr);
   if (flightControl.faultCount()!=previousFaultCount) {
     lastControlFaultTimeUs=current_time;
     lastControlFaultImuReason=imuDiagnostics.currentReason;
@@ -705,7 +711,6 @@ void controlCyclone() {
   if (allocationWork>maxAllocationWorkUs) maxAllocationWorkUs=allocationWork;
   if (normalYawOutput.fault) {
     normalYawFaultLatched=true; armedFly=false; flightOutput.motors={0,0,0};
-    flightOutput.sliderContribution={};
 #if defined USE_CRSF_RX
     crsfChannelsReady=false;
 #endif
@@ -808,11 +813,9 @@ void serviceRemoteMcu() {
   if (flightOutput.mode==tricopter::FlightMode::Normal) {
     sample.values[26]=crsfInputChannelsUs[6]; sample.values[27]=crsfInputChannelsUs[7];
   } else {
-    // In spin/braking/aligning, CH7/CH8 slider trims are intentionally not
-    // consumed by CycloneControl. Reuse these two waveform slots for the
-    // exact attitude-loop transverse demand before either A/B path is added.
-    // This makes v21 post-flight reconstruction identify parameter 119 from
-    // the actual command path instead of guessing the hidden PI integral.
+    // CH7 is now the SG mode switch and CH8 is unused. In spin/braking/
+    // aligning, reuse these two waveform slots for the exact attitude-loop
+    // transverse demand before either A/B path is added.
     sample.values[26]=normalYawOutput.nominalTransverse.x;
     sample.values[27]=normalYawOutput.nominalTransverse.y;
   }
@@ -886,8 +889,9 @@ void serviceRemoteMcu() {
   sample.state[38]=flightParameters.config().laserEnabled;
   sample.state[39]=maxLoopWorkUs; sample.state[40]=maxLoopPeriodUs;
   memcpy(&sample.state[41],&normalYawOutput.liftScale,4);
-  memcpy(&sample.state[42],&flightOutput.sliderContribution.forwardDeg,4);
-  memcpy(&sample.state[43],&flightOutput.sliderContribution.leftDeg,4);
+  sample.state[42]=static_cast<uint32_t>(openMvMode()); // 0 down, 1 middle, 2 vision lock
+  const float visionTargetHeight=visionHoverOutput.targetHeight;
+  memcpy(&sample.state[43],&visionTargetHeight,4);
   sample.state[44]=laserSync.lastPulseUs();
   memcpy(&sample.state[45],&normalYawOutput.attitudeScale,4);
   const auto &supervisor=flightControl.supervisor();

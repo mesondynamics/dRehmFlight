@@ -253,7 +253,7 @@ int main() {
   uint32_t now=1000;
   for (int i=0;i<50;++i,now+=500) telemetry.poll(port,sample,now);
   assert(port.output[0][5]==RMP_HELLO);
-  assert(remote_mcu::buildId==std::string("drehm-cyclone-rotor-v24-openmv-yaw-monitor-20261203"));
+  assert(remote_mcu::buildId==std::string("drehm-cyclone-rotor-v25-sg-vision-lock-20261203"));
   assert(tricopter::FlightParameters::count==126);
   assert(payload(port.output[0]).find(remote_mcu::buildId)!=std::string::npos);
   assert(payload(port.output[0]).find("teensy40-1881bf")!=std::string::npos);

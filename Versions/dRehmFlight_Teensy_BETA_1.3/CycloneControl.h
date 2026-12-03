@@ -39,7 +39,6 @@ struct ControlOutput {
   bool yawSlewLimited;
   FlightMode mode;
   bool fault;
-  NormalSliderTrim sliderContribution; // Degrees after stick fade, before reference limiting/slew.
 };
 
 class CycloneControl {
@@ -65,7 +64,7 @@ class CycloneControl {
                      bool armed, bool cut, bool sensorHealthy, const ControlGains &gains,
                      const SpinDynamicsModel *spinModel,
                      const AttitudeReferenceConfig *referenceConfig,
-                     const SpinSafetyConfig *safetyConfig=nullptr, NormalSliderTrim sliders={}) {
+                     const SpinSafetyConfig *safetyConfig=nullptr) {
     ControlOutput out{};
     out.servoDeg = servoCenterDeg;
     out.mixScale = 1;
@@ -251,14 +250,6 @@ class CycloneControl {
       if (referenceConfig && referenceConfig->normalPitchTrimDeg != 0) {
         pitchInput += (referenceConfig->normalPitchTrimDeg / tiltLimit_) *
                       (1 - std::fmin(1.f, std::fabs(in.pitch)));
-      }
-      if (sliders.forwardDeg != 0 || sliders.leftDeg != 0) {
-        // Yield both slider axes to a full transverse stick demand, including diagonals.
-        const float pilotNorm = std::sqrt(in.roll*in.roll + in.pitch*in.pitch);
-        const float trimWeight = 1 - std::fmin(1.f,pilotNorm);
-        out.sliderContribution = {sliders.forwardDeg*trimWeight, sliders.leftDeg*trimWeight};
-        pitchInput += out.sliderContribution.forwardDeg/tiltLimit_;
-        rollInput -= out.sliderContribution.leftDeg/tiltLimit_; // Pilot roll is right-positive.
       }
     }
     // Limit the stick vector radially, so diagonals cannot exceed the tilt limit.
