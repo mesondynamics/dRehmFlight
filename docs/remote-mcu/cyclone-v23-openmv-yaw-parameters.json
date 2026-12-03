@@ -1,0 +1,180 @@
+{
+  "name": "v22 OpenMV 视觉悬停参数预设",
+  "expected_build": "drehm-cyclone-rotor-v23-openmv-yaw-20261203",
+  "parameter_count": 126,
+  "profile": "drehmflight-cyclone-rotor-v23",
+  "scope": "RAM only; never save to flash during flight work",
+  "baseline": "先完整读回 126 项；视觉悬停默认关闭。只有断桨完成串口、CH9、坐标方向和视觉丢失测试后，才在落地状态写入视觉参数。",
+  "write_gate": [
+    "SA 停机位、油门最低、遥控链路在线",
+    "飞机落地固定，三台电机无输出；禁止空中写参数或保存参数",
+    "写入后完整读回 126 项，确认 build_id、revision、ID、类型和值完全匹配",
+    "视觉使能前必须确认 OpenMV P14→Teensy Serial4 RX16、GND 共地、460800 8N1 和 CH9 按钮"
+  ],
+  "baseline_values": [
+    {
+      "id": 1,
+      "type": 3,
+      "value": 1
+    },
+    {
+      "id": 2,
+      "type": 3,
+      "value": 1
+    },
+    {
+      "id": 14,
+      "type": 3,
+      "value": 0
+    },
+    {
+      "id": 75,
+      "type": 3,
+      "value": 1
+    },
+    {
+      "id": 82,
+      "type": 1,
+      "value": 90
+    },
+    {
+      "id": 83,
+      "type": 1,
+      "value": 30
+    },
+    {
+      "id": 84,
+      "type": 1,
+      "value": 1
+    },
+    {
+      "id": 87,
+      "type": 3,
+      "value": 1
+    },
+    {
+      "id": 97,
+      "type": 1,
+      "value": 5
+    },
+    {
+      "id": 115,
+      "type": 1,
+      "value": 1
+    },
+    {
+      "id": 116,
+      "type": 1,
+      "value": 4.5
+    },
+    {
+      "id": 117,
+      "type": 1,
+      "value": -0.5
+    },
+    {
+      "id": 118,
+      "type": 1,
+      "value": 1
+    },
+    {
+      "id": 119,
+      "type": 1,
+      "value": 1
+    },
+    {
+      "id": 120,
+      "type": 3,
+      "value": 0
+    },
+    {
+      "id": 121,
+      "type": 1,
+      "value": 0.1
+    },
+    {
+      "id": 122,
+      "type": 1,
+      "value": 0.3
+    },
+    {
+      "id": 123,
+      "type": 1,
+      "value": 120
+    },
+    {
+      "id": 124,
+      "type": 1,
+      "value": 4
+    },
+    {
+      "id": 125,
+      "type": 1,
+      "value": 4
+    },
+    {
+      "id": 126,
+      "type": 1,
+      "value": 1.5
+    },
+    {
+      "id": 127,
+      "type": 1,
+      "value": 0.2
+    },
+    {
+      "id": 128,
+      "type": 1,
+      "value": 0.12
+    },
+    {
+      "id": 129,
+      "type": 1,
+      "value": 15
+    },
+    {
+      "id": 130,
+      "type": 1,
+      "value": 0.35
+    },
+    {
+      "id": 131,
+      "type": 1,
+      "value": 1.5
+    }
+  ],
+  "vision_enable_trial": {
+    "id": 120,
+    "value": 1,
+    "required_checks": [
+      "OpenMV frame CRC and sequence loss are clean",
+      "CH9 rising edge enters Arming only in ordinary mode",
+      "visual loss enters Lost and zeros corrections",
+      "S1 spin selection bypasses visual corrections"
+    ],
+    "use": "仅在断桨和系留/低风险普通悬停测试中启用；先采集，不直接进入自旋。"
+  },
+  "speed_steps": [
+    {
+      "target_deg_s": 90,
+      "target_rpm": 15,
+      "gate": "视觉控制退出后普通模式和低速自旋均通过"
+    },
+    {
+      "target_deg_s": 180,
+      "target_rpm": 30,
+      "gate": "90 deg/s 正反向无持续横向增长且能正常制动"
+    },
+    {
+      "target_deg_s": 360,
+      "target_rpm": 60,
+      "gate": "仅作为受保护诊断上限；不得把一次通过当作高速验收"
+    }
+  ],
+  "stop_immediately_if": [
+    "视觉状态 Lost/Cancelled 后仍有视觉修正",
+    "视觉帧 CRC/序号持续异常",
+    "Roll/Pitch 连续增大或保护原因出现",
+    "视觉使能后进入自旋仍改变电机/舵机命令"
+  ]
+}

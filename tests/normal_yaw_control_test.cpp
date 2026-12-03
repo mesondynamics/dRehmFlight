@@ -1,6 +1,7 @@
 #include "yaw_model_fixture.h"
 #include <array>
 #include <cassert>
+#include <cmath>
 #include <cstdio>
 #include <initializer_list>
 #include <cstdlib>
@@ -142,5 +143,18 @@ int main() {
   const auto normalLead=normalLeadControl.step(fullLead,{.55f,.45f,.5f},0,0,0,.0005f,true);
   const auto normalNoLead=normalNoLeadControl.step(noFeedbackLead,{.55f,.45f,.5f},0,0,0,.0005f,true);
   assert(std::fabs(normalLead.torqueRequested-normalNoLead.torqueRequested)<1e-7f);
-  std::puts("Normal heading hold, CCW stick, wrap, servo/motor lag, quantization, disturbance recovery and transverse A/B lead isolation passed");
+
+  // Ordinary-mode OpenMV yaw: the tag rate is applied by the normal yaw loop,
+  // while the internal heading target follows the current heading instead of
+  // building an opposing error.
+  YawControlRequest visionYaw;
+  visionYaw.visionYawActive=true; visionYaw.visionYawRateDps=8;
+  NormalYawControl visionControl;
+  const auto visionOut=visionControl.step(c,{.5f,.5f,.5f},42,0,0,.0005f,true,visionYaw);
+  assert(!visionOut.fault && visionOut.headingTarget==42);
+  assert(visionOut.rateTarget>0 && visionOut.rateTarget<=8.01f);
+  YawControlRequest badVision=visionYaw; badVision.visionYawRateDps=NAN;
+  NormalYawControl badVisionControl;
+  assert(badVisionControl.step(c,{.5f,.5f,.5f},42,0,0,.0005f,true,badVision).fault);
+  std::puts("Normal heading hold, CCW stick, wrap, servo/motor lag, quantization, disturbance recovery, transverse A/B lead isolation and OpenMV yaw rate request passed");
 }

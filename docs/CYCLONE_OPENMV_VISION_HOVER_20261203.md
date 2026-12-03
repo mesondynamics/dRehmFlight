@@ -4,6 +4,8 @@
 固件身份：`drehm-cyclone-rotor-v22-openmv-hover-20261203`  
 硬件：Teensy 4.0、CRSF（Serial5）、DShot300、MPU6050、OpenMV N6
 
+> v23 在此基础上增加 tag-relative yaw 反馈，详见 [v23 OpenMV yaw](CYCLONE_V23_OPENMV_YAW_20261203.md)。
+
 ## 1. 串口结论
 
 **OpenMV N6 不接 USB `Serial`、Serial5、Serial3，也不使用 Serial2。**

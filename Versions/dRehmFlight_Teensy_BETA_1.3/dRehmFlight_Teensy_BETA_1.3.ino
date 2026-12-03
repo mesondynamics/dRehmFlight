@@ -641,7 +641,8 @@ void controlCyclone() {
       openMvVision.latest(), visionFresh, current_time, openMvHoverButtonHigh(),
       armedFly, flightOutput.mode == tricopter::FlightMode::Normal,
       channel_5_pwm >= 1500, flightControl.faulted() || normalYawFaultLatched,
-      pilot.spinRequested, pilot.throttle, pilot.roll, pilot.pitch, dt, config.vision);
+      pilot.spinRequested, pilot.throttle, pilot.roll, pilot.pitch, pilot.yaw,
+      dt, config.vision);
   if (visionHoverOutput.active) {
     pilot.roll = tricopter::clamp(pilot.roll + visionHoverOutput.rollCorrection, -1, 1);
     pilot.pitch = tricopter::clamp(pilot.pitch + visionHoverOutput.pitchCorrection, -1, 1);
@@ -698,6 +699,8 @@ void controlCyclone() {
   tricopter::YawControlRequest yawRequest;
   yawRequest.rateMode=flightOutput.mode!=tricopter::FlightMode::Normal;
   yawRequest.rateTargetDps=flightOutput.yawTarget;
+  yawRequest.visionYawActive=visionHoverOutput.active && visionHoverOutput.yawActive;
+  yawRequest.visionYawRateDps=visionHoverOutput.yawRateDps;
   yawRequest.attitude=flightAttitude; yawRequest.gyroDps=flightGyroDps;
   normalYawOutput=normalYaw.step(flightParameters.config(),flightOutput.motors,
       flightOutput.heading,flightOutput.yawRate,pilot.yaw,dt,normalActive,yawRequest);
@@ -904,6 +907,13 @@ void serviceRemoteMcu() {
       config.flightEnabled && config.spinEnabled && config.spinReady));
   sample.state[58] = spinStatus |
       (static_cast<uint32_t>(visionHoverOutput.state) << 8);
+  // Keep the fixed 59-state frame within the nonblocking USB buffer. In
+  // ordinary mode states 52/53 carry the tag-yaw error/rate; spin retains the
+  // original desired-tilt-rate and overspeed-timer meanings.
+  if (flightOutput.mode == tricopter::FlightMode::Normal) {
+    memcpy(&sample.state[51], &visionHoverOutput.errorYawDeg, 4);
+    memcpy(&sample.state[52], &visionHoverOutput.yawRateDps, 4);
+  }
   sample.safeToFlash=!armedFly && motorsStopped && channel_5_pwm>=1500 &&
       channel_1_pwm<1050 && tricopter::spinCentered(channel_6_pwm);
   sample.safeToConfigure=!armedFly && motorsStopped && channel_5_pwm>=1500 && channel_1_pwm<1050;

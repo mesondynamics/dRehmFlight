@@ -58,6 +58,10 @@ struct YawControlRequest {
   float rateTargetDps=0;
   Quaternion attitude{1,0,0,0};
   Vec3 gyroDps{0,0,0}; // FLU rates, same signs as public pilotGyro.
+  // Ordinary-mode tag-relative heading hold from the OpenMV AprilTag yaw.
+  // Uses the normal heading rate/attitude loop; never active in spin modes.
+  bool visionYawActive=false;
+  float visionYawRateDps=0;
 };
 
 class NormalYawControl {
@@ -89,7 +93,8 @@ class NormalYawControl {
         !std::isfinite(heading) || !std::isfinite(headingRate) || !std::isfinite(stick) ||
         !std::isfinite(nominal.m2) || !std::isfinite(nominal.m4) || !std::isfinite(nominal.m3) ||
         (request.rateMode && (!std::isfinite(request.rateTargetDps) ||
-         !request.gyroDps.finite() || !request.attitude.normalize()))) {
+         !request.gyroDps.finite() || !request.attitude.normalize())) ||
+        (request.visionYawActive && !std::isfinite(request.visionYawRateDps))) {
       fault_=true; out.fault=true; return out;
     }
     const bool justActivated=!active_;
@@ -105,8 +110,13 @@ class NormalYawControl {
     if (fault_) { out.fault=true; return out; }
     rate_+=lowpassAlpha(c.rateFilterHz,dt)*(headingRate-rate_);
     const bool moving=std::fabs(stick)>0;
+    const bool visionYaw=!request.rateMode && request.visionYawActive;
     if (request.rateMode) {
       headingTarget_=heading; // heading hold cannot oppose continuous self-spin
+    } else if (visionYaw) {
+      // The tag yaw is the outer reference while vision hover is active. Do
+      // not let the internal heading target build an opposing error.
+      headingTarget_=heading;
     } else if (wasRateMode_) {
       headingTarget_=wrapDegrees(heading+clamp(rate_*std::fabs(rate_)/(2*c.maxAccelDps2),
                                               -c.maxHeadingError,c.maxHeadingError));
@@ -120,12 +130,14 @@ class NormalYawControl {
                              -c.maxHeadingError,c.maxHeadingError);
       headingTarget_=wrapDegrees(heading+stop);
     }
-    hadStick_=moving && !request.rateMode;
+    hadStick_=moving && !request.rateMode && !visionYaw;
     wasRateMode_=request.rateMode;
     const float errorHeading=clamp(wrapDegrees(headingTarget_-heading),
                                     -c.maxHeadingError,c.maxHeadingError);
     const float desiredRate=request.rateMode ?
         clamp(request.rateTargetDps,-c.spin.maxRateDps,c.spin.maxRateDps) :
+        visionYaw ?
+        clamp(request.visionYawRateDps+stick*c.maxRateDps,-c.maxRateDps,c.maxRateDps) :
         clamp(stick*c.maxRateDps+c.headingKp*errorHeading,-c.maxRateDps,c.maxRateDps);
     const float previousTargetRate=targetRate_;
     targetRate_=approach(targetRate_,desiredRate,

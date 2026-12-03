@@ -102,3 +102,15 @@ python3 tools/cyclone/validate_v22_preflight.py \
 ```
 
 默认检查 `vision_hover_enable=0`。断桨串口、CH9、视觉丢失和自旋旁路通过后，才使用 `--vision-enabled` 检查 ID 120=1；若提供 `--reference`，只有 ID 120 可以相对基线改变。
+
+### v23 OpenMV yaw 预检
+
+v23 仍为 126 参数、59 状态、32 通道，新增 tag-relative yaw 反馈；使用：
+
+```text
+python3 tools/cyclone/validate_v23_preflight.py \
+  preflight-parameters.json --hello hello.json \
+  --hex build/cyclone-v23-openmv-yaw-20261203/dRehmFlight_Teensy_BETA_1.3.ino.hex
+```
+
+普通模式状态 52/53 显示 yaw 误差/速率目标；自旋模式恢复原义。视觉 yaw 只在 CH9 视觉悬停 Active 时生效。

@@ -8,7 +8,8 @@ import unittest
 import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "cyclone"))
-from inspect_recording import (HOVER_SLOPE_BUILD, OPENMV_HOVER_BUILD, OPENMV_HOVER_CHANNELS,
+from inspect_recording import (HOVER_SLOPE_BUILD, OPENMV_HOVER_BUILD, OPENMV_YAW_BUILD,
+                               OPENMV_HOVER_CHANNELS,
                                TRANSVERSE_AB_BUILD, TRANSVERSE_LEAD_AB_BUILD,
                                TRANSVERSE_LEAD_CHANNELS, XY_TRIM_BUILDS, read_recording, summarize)
 from profile import PROFILE_DIR, PROFILE_FILES, validate
@@ -45,7 +46,7 @@ class CycloneRecordingLayoutTest(unittest.TestCase):
         builds = [(V12, ["requested_torque_Nm", "predicted_torque_Nm",
                          "feedforward_torque_Nm", "integral_rad_s2"]),
                   (HOVER_SLOPE_BUILD, force_layout),
-                  (OPENMV_HOVER_BUILD, force_layout)]
+                  (OPENMV_HOVER_BUILD, force_layout), (OPENMV_YAW_BUILD, force_layout)]
         builds.extend((build, force_layout) for build in XY_TRIM_BUILDS)
         for build, expected in builds:
             with self.subTest(build=build):
@@ -64,15 +65,16 @@ class CycloneRecordingLayoutTest(unittest.TestCase):
                 self.assertEqual(list(channels)[26:28], slots)
                 self.assertEqual([channels[name]["mean"] for name in slots], [1200., 1800.])
 
-                if build == OPENMV_HOVER_BUILD:
+                if build in (OPENMV_HOVER_BUILD, OPENMV_YAW_BUILD):
                     self.assertEqual(list(channels)[28:32], list(OPENMV_HOVER_CHANNELS[28:32]))
 
-    def test_v22_openmv_channels_are_named_as_raw_pose_values(self):
-        channels = summarize(sample_boot(OPENMV_HOVER_BUILD), 0, 1, OPENMV_HOVER_BUILD)["channels"]
-        self.assertEqual(list(channels)[28:32], list(OPENMV_HOVER_CHANNELS[28:32]))
-        self.assertEqual([channels[name]["mean"] for name in OPENMV_HOVER_CHANNELS[28:31]],
-                         [0., 0., 0.])
-        self.assertEqual(channels[OPENMV_HOVER_CHANNELS[31]]["counts"], {"0": 1})
+    def test_openmv_channels_are_named_as_raw_pose_values(self):
+        for build in (OPENMV_HOVER_BUILD, OPENMV_YAW_BUILD):
+            channels = summarize(sample_boot(build), 0, 1, build)["channels"]
+            self.assertEqual(list(channels)[28:32], list(OPENMV_HOVER_CHANNELS[28:32]))
+            self.assertEqual([channels[name]["mean"] for name in OPENMV_HOVER_CHANNELS[28:31]],
+                             [0., 0., 0.])
+            self.assertEqual(channels[OPENMV_HOVER_CHANNELS[31]]["counts"], {"0": 1})
 
     def test_v21_spin_slots_are_named_as_mode_dependent_transverse_demand(self):
         channels = summarize(sample_boot(TRANSVERSE_LEAD_AB_BUILD), 0, 1, TRANSVERSE_LEAD_AB_BUILD)["channels"]
