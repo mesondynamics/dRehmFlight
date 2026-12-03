@@ -39,6 +39,13 @@ PROFILE_FILES = {
     'v24': OPENMV_YAW_MONITOR_PROFILE,
     'v25': SG_VISION_LOCK_PROFILE,
     'v26': STICK_TARGET_PROFILE,
+    'v27': STICK_TARGET_PROFILE,  # Derived below, with different waveform labels.
+    'v28': STICK_TARGET_PROFILE,
+    'v29': STICK_TARGET_PROFILE,
+    'v30': STICK_TARGET_PROFILE,
+    'v31': STICK_TARGET_PROFILE,
+    'v32': STICK_TARGET_PROFILE,
+    'v33': STICK_TARGET_PROFILE,
 }
 PARAMETER_IDS = set(range(1, 19)) | set(range(20, 29)) | set(range(30, 57)) | set(range(60, 118))
 CURRENT_PARAMETER_IDS = PARAMETER_IDS | {118}
@@ -48,6 +55,17 @@ V23_PARAMETER_IDS = V22_PARAMETER_IDS
 V24_PARAMETER_IDS = V22_PARAMETER_IDS
 V25_PARAMETER_IDS = V22_PARAMETER_IDS
 V26_PARAMETER_IDS = V25_PARAMETER_IDS
+V32_PARAMETER_IDS = V26_PARAMETER_IDS | {132}
+V33_PARAMETER_IDS = V32_PARAMETER_IDS | {133}
+
+
+def parameter_ids_for(version):
+    return {
+        **dict.fromkeys(('v26', 'v27', 'v28', 'v29', 'v30', 'v31'), V26_PARAMETER_IDS),
+        'v33': V33_PARAMETER_IDS, 'v32': V32_PARAMETER_IDS, 'v25': V25_PARAMETER_IDS, 'v24': V24_PARAMETER_IDS,
+        'v23': V23_PARAMETER_IDS, 'v22': V22_PARAMETER_IDS, 'v21': V21_PARAMETER_IDS,
+        'v20': CURRENT_PARAMETER_IDS,
+    }.get(version, PARAMETER_IDS)
 
 
 def check(condition, message):
@@ -78,13 +96,7 @@ def validate(profiles, version='v12'):
                      'wave_windows', 'channels', 'cards', 'parameters', 'parameter_mode'}, 'Application fields')
     check(a['target_profile'] == 'teensy40-usb', 'Target profile mismatch')
     check(1 <= a['window_seconds'] <= 30 and a['wave_layout'] in ('stack', 'columns'), 'Wave layout')
-    parameter_ids = (V26_PARAMETER_IDS if version == 'v26' else
-                     (V25_PARAMETER_IDS if version == 'v25' else
-                      (V24_PARAMETER_IDS if version == 'v24' else
-                       (V23_PARAMETER_IDS if version == 'v23' else
-                        (V22_PARAMETER_IDS if version == 'v22' else
-                         (V21_PARAMETER_IDS if version == 'v21' else
-                          (CURRENT_PARAMETER_IDS if version == 'v20' else PARAMETER_IDS)))))))
+    parameter_ids = parameter_ids_for(version)
     for key, ids in [('channels', set(range(32))), ('cards', set(range(1, 60))), ('parameters', parameter_ids)]:
         items = a[key]
         check(len(items) == len(ids) and {v['id'] for v in items} == ids, f'{key}: IDs/count mismatch')
@@ -110,7 +122,7 @@ def validate(profiles, version='v12'):
               set(w['channels']) <= set(range(32)), 'Unknown/duplicate waveform channel')
     check(set(d) == {'kind', 'target_profile', 'application_profile', 'gateway_ip'}, 'Device fields')
     app_id_suffix, gateway = (('v7', '192.168.0.62') if version == 'v12' else
-                              (version, '192.168.0.128' if version in ('v23', 'v24', 'v25', 'v26') else '192.168.0.134'))
+                              (version, '192.168.0.128' if version in ('v23', 'v24', 'v25', 'v26', 'v27', 'v28', 'v29', 'v30', 'v31', 'v32', 'v33') else '192.168.0.134'))
     check(app['id'] == f'drehmflight-cyclone-rotor-{app_id_suffix}' and
           device['id'] == f'drehmflight-cyclone-rotor-device-{app_id_suffix}', 'Profile version mismatch')
     check(d == {'kind': 'device', 'target_profile': a['target_profile'],
@@ -136,6 +148,50 @@ def validate(profiles, version='v12'):
                   channels[channel]['scale'] == 1 and channels[channel]['visible'] and
                   any(channel in w['channels'] for w in windows),
                   f'{version} diagnostic channel {channel}: unit, precision, scaling or visibility mismatch')
+
+
+V27_WAVE_LABELS = {
+    11: ('普通 竖直比力 / 自旋 偏航力矩请求', 'g / N·m', 4),
+    12: ('普通 DShot 均值 / 自旋 偏航力矩估计', '码 / N·m', 4),
+    13: ('普通 AccX / 自旋 偏航积分', 'g / rad/s²', 4),
+    14: ('普通 AccY / 自旋 分配标志 1残差或限幅 2偏航余量不足', 'g / 位', 3),
+    28: ('普通 OpenMV X / 自旋 升力分配比例', 'm / 比例', 3),
+    29: ('普通 OpenMV Y / 自旋 姿态总分配比例', 'm / 比例', 3),
+    30: ('普通 OpenMV 高度 / 自旋 倾角误差', 'm / °', 3),
+    31: ('普通 OpenMV imageYaw / 自旋 保护原因位', '° / 位', 2),
+}
+
+
+def load_profiles(version):
+    profiles = [json.loads((PROFILE_DIR / name).read_text()) for name in PROFILE_FILES[version]]
+    if version not in ('v27', 'v28', 'v29', 'v30', 'v31', 'v32', 'v33'):
+        return profiles
+    app, device = profiles
+    app['id'] = f'drehmflight-cyclone-rotor-{version}'
+    app['name'] = f'Cyclone Rotor {version} Spin Diagnostics'
+    device['id'] = f'drehmflight-cyclone-rotor-device-{version}'
+    device['name'] = f'Cyclone Rotor {version} Flight Gateway'
+    device['data']['application_profile'] = app['id']
+    for channel in app['data']['channels']:
+        if channel['id'] in V27_WAVE_LABELS:
+            channel['name'], channel['unit'], channel['precision'] = V27_WAVE_LABELS[channel['id']]
+    windows = {window['id']: window for window in app['data']['wave_windows']}
+    windows['heading'].update(name='航向、相位与飞行模式', channels=[6, 7, 3, 2])
+    windows['attitude'].update(name='横滚俯仰角与机体横向角速度', channels=[15, 16, 20, 21])
+    windows['actuators'].update(name='三路电机命令（DShot 码）', channels=[23, 24, 25])
+    windows['inertial'].update(name='普通 比力与电机均值 / 自旋 偏航控制量', channels=[11, 12, 13, 14, 22])
+    windows['timing'].update(name='普通 OpenMV 位姿 / 自旋 分配余量与保护', channels=[28, 29, 30, 31])
+    if version in ('v28', 'v29', 'v30', 'v31', 'v32', 'v33'):
+        cards = {item['id']: item for item in app['data']['cards']}
+        cards[47]['name'] = '自旋保护位 1超速 4倾角 8分配 16超时'
+        parameters = {item['id']: item for item in app['data']['parameters']}
+        parameters[106]['name'] = '航向率误差记录阈值 / 停转瞬时包络 (°/s)'
+        parameters[107].update(name='旧版转速跟踪保护时间（兼容保留）', enabled=False)
+    if version in ('v32', 'v33'):
+        app['data']['parameters'].append({'id': 132, 'name': '自旋横滚和俯仰阻尼倍率 (30 RPM)', 'enabled': True})
+    if version == 'v33':
+        app['data']['parameters'].append({'id': 133, 'name': '自旋横向陀螺力矩动态相位补偿混合比', 'enabled': True})
+    return profiles
 
 
 def exchange(agent, path, payload=None):
@@ -189,17 +245,11 @@ def main():
     args = parser.parse_args()
     try:
         check(not args.select or args.install, '--select requires --install')
-        profiles = [json.loads((PROFILE_DIR / name).read_text()) for name in PROFILE_FILES[args.version]]
+        profiles = load_profiles(args.version)
         validate(profiles, args.version)
         result = install(args.agent, profiles, args.select) if args.install else {
             'validation': 'passed', 'channels': 32, 'states': 59,
-            'parameters': len(V26_PARAMETER_IDS if args.version == 'v26' else
-                              (V25_PARAMETER_IDS if args.version == 'v25' else
-                               (V24_PARAMETER_IDS if args.version == 'v24' else
-                                (V23_PARAMETER_IDS if args.version == 'v23' else
-                                 (V22_PARAMETER_IDS if args.version == 'v22' else
-                                  (V21_PARAMETER_IDS if args.version == 'v21' else
-                                   (CURRENT_PARAMETER_IDS if args.version == 'v20' else PARAMETER_IDS))))))),
+            'parameters': len(parameter_ids_for(args.version)),
             'windows': 8, 'agent_contacted': False}
         print(json.dumps(result, ensure_ascii=False, indent=2))
     except (ValueError, KeyError, OSError, HTTPError, URLError) as error:

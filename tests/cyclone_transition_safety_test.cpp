@@ -151,13 +151,26 @@ static void physicalRateTargetMustStop() {
   }
   assert(r.out.mode==FlightMode::Aligning && !r.control.supervisor().inhibited());
 }
+static void trackingAndOverspeedUseDifferentMeasurements() {
+  const SpinSafetyConfig cfg;
+  SpinSupervisor shortSpikes, sustainedError, sustainedOverspeed;
+  for (unsigned i=0;i<2200;++i) {
+    shortSpikes.update(cfg,true,90,75,i%2 ? 65 : 85,75,0,1,1,false,0,7,dt,false);
+    sustainedError.update(cfg,true,90,90,71,72,0,1,1,false,0,7,dt,false);
+    sustainedOverspeed.update(cfg,true,90,90,97,90,0,1,1,false,0,7,dt,false);
+  }
+  assert(shortSpikes.reasons()==0);
+  assert(sustainedError.reasons()==0 && sustainedError.rateErrorTime()>1);
+  assert(sustainedOverspeed.reasons()==spinOverspeed);
+}
+
 static void supervisorReasons() {
   const SpinSafetyConfig cfg;
-  for(unsigned reason:{spinOverspeed,spinRateError,spinTiltError,spinAllocation,spinBrakingTimeout}) {
+  for(unsigned reason:{spinOverspeed,spinTiltError,spinAllocation,spinBrakingTimeout}) {
     SpinSupervisor supervisor;
     const auto frame=[&](bool exceed) {
       supervisor.update(cfg,true,15,0,
-          exceed && reason==spinOverspeed ? 25 : (exceed && reason==spinRateError ? 10 : 0),
+          exceed && reason==spinOverspeed ? 25 : 0,
           exceed && reason==spinTiltError ? 10 : 0,
           exceed && reason==spinAllocation ? .8f : 1,1,false,
           exceed && reason==spinBrakingTimeout ? 8 : 0,7,dt);
@@ -190,7 +203,7 @@ static void spinAccelerationTracking() {
   for(unsigned i=0;i<1980;++i) rampError(50.1f);
   assert(!threshold.inhibited());
   for(unsigned i=0;i<30;++i) rampError(50.1f);
-  assert(threshold.reasons()==spinRateError);
+  assert(!threshold.inhibited() && threshold.rateErrorTime()>1);
 
   for(float sign : {-1.f,1.f}) {
     Rig r; r.config.spin.maxRateDps=360;
@@ -202,13 +215,16 @@ static void spinAccelerationTracking() {
     };
     for(unsigned i=0;i<2200;++i) frame(sign*(25+i*.01f));
     assert(r.out.mode==FlightMode::Spin && r.control.supervisor().rateErrorTime()==0);
-    // Same S1 position, but a stationary physical target. An ongoing 14 deg/s
-    // error must now trip the original 8 deg/s protection after its full dwell.
+    // Hold a 14 deg/s mismatch for ten seconds in each direction. The timer
+    // must increase while the mode follows the pilot's unchanged S1 input.
     const float held=sign*46.99f;
-    for(unsigned i=0;i<1980;++i) frame(held);
-    assert(!r.control.supervisor().inhibited());
-    for(unsigned i=0;i<30;++i) frame(held);
-    assert(r.out.mode==FlightMode::Braking && r.control.supervisor().reasons()==spinRateError);
+    for(unsigned i=0;i<20000;++i) {
+      assert(frame(held).mode==FlightMode::Spin);
+      assert(!r.control.supervisor().inhibited());
+    }
+    assert(r.control.supervisor().rateErrorTime()>9);
+    in.spin=0; in.spinRequested=false;
+    assert(frame(held).mode==FlightMode::Braking);
   }
   Rig r; r.config.spin.maxRateDps=360;
   PilotInput in{.5f,0,0,0,1,true};
@@ -272,7 +288,7 @@ static void collectiveBeforeYaw() {
 int main() {
   stoppingMustBeMeasured();dwellAndReacceleration();vibrationAndResidualRotation();
   boundedHandoff(1);boundedHandoff(-1);
-  yawDuringAlignment();physicalRateTargetMustStop();supervisorReasons();spinAccelerationTracking();
+  yawDuringAlignment();physicalRateTargetMustStop();supervisorReasons();trackingAndOverspeedUseDifferentMeasurements();spinAccelerationTracking();
   allocationAbortAndReset();collectiveBeforeYaw();
   std::puts("Low-speed transition boundaries, pilot handoff, spin supervision and reset interlocks passed");
 }

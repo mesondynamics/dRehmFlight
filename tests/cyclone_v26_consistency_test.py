@@ -17,10 +17,10 @@ class CycloneV26OpenMVConsistencyTest(unittest.TestCase):
     def test_firmware_identity_and_openmv_contract(self):
         telemetry = TELEMETRY.read_text()
         parameters = PARAMETERS.read_text()
-        self.assertIn(f'buildId = "{BUILD}"', telemetry)
+        self.assertIn('buildId = "drehm-cyclone-rotor-v33-gyro-phase-20261203"', telemetry)
         self.assertRegex(telemetry, r"channelCount = 32")
         self.assertRegex(telemetry, r"stateCount = 59")
-        self.assertIn("static constexpr unsigned count=126;", parameters)
+        self.assertIn("static constexpr unsigned count=128;", parameters)
         for line in (
             'add(120,"vision_hover_enable",RMP_PARAM_BOOL,0,1,0);',
             'add(123,"vision_max_age_ms",RMP_PARAM_F32,40,500,120);',
@@ -28,8 +28,8 @@ class CycloneV26OpenMVConsistencyTest(unittest.TestCase):
             'c.vision.enabled=v[114];',
             'c.vision.maxAgeSeconds=number(v,117)/1000.0f;',
             'add(129,"vision_max_tilt_deg",RMP_PARAM_F32,1,45,45);',
-            '{82,RMP_PARAM_F32,360}',
-            '{83,RMP_PARAM_F32,60}',
+            '{82,RMP_PARAM_F32,90}',
+            '{83,RMP_PARAM_F32,10}',
             '{97,RMP_PARAM_F32,10}',
             '{108,RMP_PARAM_F32,12}',
             '{110,RMP_PARAM_F32,.90f}',

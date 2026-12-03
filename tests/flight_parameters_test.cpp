@@ -47,17 +47,15 @@ static void normalHoverStartup() {
   assert(p.applyNormalHoverAtStartup(0x001881bf) && p.revision()==2);
   assert(p.config().ready && p.config().flightEnabled && p.config().initialModelEnabled);
   assert(!p.config().model.calibrated && p.config().spinEnabled && p.config().spinReady && p.config().laserEnabled);
-  assert(p.config().spin.maxRateDps==360 && p.config().spin.maxAccelDps2==60 && p.config().maxRateDps==20);
+  assert(p.config().spin.maxRateDps==90 && p.config().spin.maxAccelDps2==10 && p.config().maxRateDps==20);
   assert(p.config().motorLag==.04f && p.config().headingKp==.8f &&
          p.config().reference.normalPitchTrimDeg==-.5f && p.config().cyclicLeadScale==1 &&
          p.config().transverseGyroFeedforwardScale==1 && p.config().transverseFeedbackLeadScale==1);
   const auto startup=readAllParameters(p);
-  // CRC32 of the 126 wire entries (ID, type, reserved, little-endian value)
-  // in the current startup preset with #2=1 and the 60 RPM cold-boot #82=360.
-  // Includes every other default.
-  assert(rmp_crc32(startup.data(),startup.size())==0x70091b01u);
+  // CRC32 of all 128 startup wire entries, including #132=1 and #133=0.
+  assert(rmp_crc32(startup.data(),startup.size())==0xfb1dd41u);
   tricopter::FlightParameters remote; remote.begin();
-  assert(batch(remote,{{1,1,RMP_PARAM_BOOL},{2,1,RMP_PARAM_BOOL},{75,1,RMP_PARAM_BOOL},{82,360},{83,60},{84,1},
+  assert(batch(remote,{{1,1,RMP_PARAM_BOOL},{2,1,RMP_PARAM_BOOL},{75,1,RMP_PARAM_BOOL},{82,90},{83,10},{84,1},
                        {87,1,RMP_PARAM_BOOL},{97,10},{108,12},{110,.9f},{115,1},{116,4.5f},{117,-.5f},{118,1},{119,1},{120,1,RMP_PARAM_BOOL}})[8]==RMP_APPLIED);
   assert(readAllParameters(remote)==startup);
   // RAM edits survive a telemetry reconnect. A new cold boot uses the fixed
@@ -85,10 +83,25 @@ int main() {
   assert(!p.config().initialModelEnabled && p.config().model.valid(false));
   assert(p.config().model.tiltLimitDeg==15);
   assert(p.config().model.massKg==.75f && p.config().model.izz==.0625f);
-  assert(p.config().level.valid() && tricopter::FlightParameters::count==126);
+  assert(p.config().level.valid() && tricopter::FlightParameters::count==128);
   assert(p.config().reference.normalPitchTrimDeg==0);
   assert(p.config().cyclicLeadScale==0);
   assert(p.config().transverseGyroFeedforwardScale==1);
+  assert(p.config().reference.spinRateDampingScale==1);
+  assert(batch(p,{{132,1.75f}},false)[8]==RMP_UNSAFE);
+  assert(batch(p,{{132,1.76f}})[8]==RMP_OUT_OF_RANGE);
+  assert(batch(p,{{132,.99f}})[8]==RMP_OUT_OF_RANGE);
+  assert(p.config().reference.spinRateDampingScale==1);
+  assert(batch(p,{{132,1.75f}})[8]==RMP_APPLIED);
+  assert(p.config().reference.spinRateDampingScale==1.75f);
+  assert(batch(p,{{132,1}})[8]==RMP_APPLIED);
+  assert(p.config().reference.spinRateDampingScale==1);
+  assert(p.config().transverseGyroDynamicLeadBlend==0);
+  assert(batch(p,{{133,.8f}},false)[8]==RMP_UNSAFE);
+  assert(batch(p,{{133,1.1f}})[8]==RMP_OUT_OF_RANGE);
+  assert(batch(p,{{133,.8f}})[8]==RMP_APPLIED);
+  assert(p.config().transverseGyroDynamicLeadBlend==.8f);
+  assert(batch(p,{{133,0}})[8]==RMP_APPLIED);
   for (unsigned rotor=0;rotor<3;++rotor) {
     assert(p.config().tiltMappingReady[rotor]);
     for (unsigned j=0;j<9;++j)

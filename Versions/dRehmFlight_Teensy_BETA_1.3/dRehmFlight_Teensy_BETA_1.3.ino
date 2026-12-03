@@ -71,6 +71,7 @@ static const uint8_t num_DSM_channels = 6; //If using DSM RX, change this to mat
 #endif
 #include "CycloneControl.h"
 #include "LaserSync.h"
+#include "LaserHeadingCorrection.h"
 #include "RemoteMcuTelemetry.h"
 #include "FlightParameters.h"
 #include "ImuDiagnostics.h"
@@ -404,6 +405,7 @@ tricopter::FlightParameters flightParameters;
 tricopter::NormalYawControl normalYaw;
 tricopter::NormalYawOutput normalYawOutput;
 tricopter::LaserSync laserSync;
+tricopter::LaserHeadingCorrection laserHeadingCorrection;
 bool laserSyncHigh=false;
 bool normalYawFaultLatched = false;
 uint32_t previousLoopWorkUs = 0, maxRemoteWorkUs = 0, maxAllocationWorkUs = 0;
@@ -721,8 +723,10 @@ void controlCyclone() {
     crsfChannelsReady=false;
 #endif
   } else if (normalActive) {
-    flightControl.applyAllocationFeedback(normalYawOutput.liftScale,normalYawOutput.attitudeScale,
-        normalYawOutput.limited,normalYawOutput.rateTarget);
+    flightControl.applyAllocationFeedback(normalYawOutput.liftScale,
+        (yawRequest.rateMode ? flightOutput.mixScale : 1)*normalYawOutput.attitudeScale,
+        normalYawOutput.yawAuthorityLimited,
+        normalYawOutput.rateTarget,normalYawOutput.rateFiltered);
     flightOutput.motors=normalYawOutput.motors;
     flightOutput.servoDeg=normalYawOutput.servoDeg;
     flightOutput.yawTarget=normalYawOutput.rateTarget;
@@ -761,11 +765,29 @@ void updateLaserSync() {
           tricopter::LaserMode::CenteredSpinExit : tricopter::LaserMode::PhasePulse;
     }
   }
-  const bool high=laserSync.update(mode,flightOutput.phase,
-      flightOutput.yawRate-flightOutput.referenceRate,current_time,config.laser,
+  const bool phasePulse=mode==tricopter::LaserMode::PhasePulse ||
+      mode==tricopter::LaserMode::CenteredSpinExit;
+  const bool spin=flightOutput.mode==tricopter::FlightMode::Spin;
+  const float spinDemand=tricopter::spinDirection*tricopter::centered(channel_6_pwm,tricopter::spinDeadbandUs);
+  const auto trial=phasePulse && spin ? tricopter::selectLaserHeadingTrial(config.spin.maxRateDps,spinDemand) :
+      tricopter::LaserHeadingTrial::None;
+  laserHeadingCorrection.update(trial,phasePulse,phasePulse && !spin,flightOutput.yawRate,current_time);
+  const float correctionDeg=laserHeadingCorrection.correctionDeg();
+  const float correctionRate=laserHeadingCorrection.appliedRateDps();
+  const uint32_t previousPulse=laserSync.pulseCount();
+  const bool high=laserSync.update(mode,flightOutput.phase-correctionDeg,
+      flightOutput.yawRate-flightOutput.referenceRate-correctionRate,current_time,config.laser,
       flightOutput.yawRate,normalYawOutput.rateTarget);
   if (high!=laserSyncHigh) digitalWrite(laserSyncPin,high ? HIGH : LOW);
   laserSyncHigh=high;
+#if DREHM_REMOTE_MCU
+  if (laserSync.pulseCount()!=previousPulse && trial!=tricopter::LaserHeadingTrial::None)
+    laserHeadingCorrection.observeFlash(current_time,flightOutput.heading,flightOutput.yawRate,
+        openMvVision.lastValid());
+  remoteTelemetry.observeLaserPulse(laserSync.pulseCount(),laserSync.lastPulseUs(),current_time,
+      openMvVision.latest(),openMvVision.lastValid(),correctionDeg,correctionRate,
+      laserHeadingCorrection.visionUpdates());
+#endif
 }
 
 void controlMixer() {
@@ -855,15 +877,27 @@ void serviceRemoteMcu() {
   sample.values[20]=flightGyroDps.x; sample.values[21]=flightGyroDps.y;
   sample.values[22]=AccZ; // Sensor Z, unchanged: this is not world vertical acceleration.
   sample.values[23]=d2; sample.values[24]=d4; sample.values[25]=d3;
-  // v22 waveform slots 28..31 carry raw OpenMV pose data so the hover
-  // recording can be calibrated against the controller output directly.
-  // Loop timing, tilt error and supervisor reasons remain available in the
-  // state/diagnostic fields and do not drive the hover controller.
-  const auto &visionPose = openMvVision.latest();
-  sample.values[28]=visionPose.valid ? visionPose.x : 0;
-  sample.values[29]=visionPose.valid ? visionPose.y : 0;
-  sample.values[30]=visionPose.valid ? visionPose.height : 0;
-  sample.values[31]=visionPose.valid ? visionPose.imageYawDeg : 0;
+  const bool ordinary=flightOutput.mode==tricopter::FlightMode::Normal;
+  const float attitudeScale=(ordinary ? 1 : flightOutput.mixScale)*normalYawOutput.attitudeScale;
+  const auto &supervisor=flightControl.supervisor();
+  const auto &visionPose=openMvVision.latest();
+  if (ordinary) {
+    sample.values[28]=visionPose.valid ? visionPose.x : 0;
+    sample.values[29]=visionPose.valid ? visionPose.y : 0;
+    sample.values[30]=visionPose.valid ? visionPose.height : 0;
+    sample.values[31]=visionPose.valid ? visionPose.imageYawDeg : 0;
+  } else {
+    // Preserve the abort edge and the actuator/PI state in the same sample.
+    sample.values[11]=normalYawOutput.torqueRequested;
+    sample.values[12]=normalYawOutput.torqueEstimated;
+    sample.values[13]=normalYawOutput.integral;
+    sample.values[14]=unsigned(normalYawOutput.limited) |
+        (unsigned(normalYawOutput.yawAuthorityLimited)<<1);
+    sample.values[28]=normalYawOutput.liftScale;
+    sample.values[29]=attitudeScale;
+    sample.values[30]=flightOutput.tiltErrorDeg;
+    sample.values[31]=supervisor.reasons();
+  }
   sample.state[0]=armedFly; sample.state[1]=servoCalibrationActive;
   sample.state[3]=imuSampleHealthy && imuFusionHealthy;
   sample.state[5]=flightControl.faulted() || normalYawFaultLatched;
@@ -902,8 +936,7 @@ void serviceRemoteMcu() {
   const float visionTargetHeight=visionHoverOutput.targetHeight;
   memcpy(&sample.state[43],&visionTargetHeight,4);
   sample.state[44]=laserSync.lastPulseUs();
-  memcpy(&sample.state[45],&normalYawOutput.attitudeScale,4);
-  const auto &supervisor=flightControl.supervisor();
+  memcpy(&sample.state[45],&attitudeScale,4);
   sample.state[46]=supervisor.reasons(); sample.state[47]=supervisor.inhibited();
   const float spinDiagnostics[]={flightControl.brakingTime(),flightControl.stoppedDwell(),
       flightOutput.referenceRate,flightOutput.desiredTiltRate,supervisor.overspeedTime(),

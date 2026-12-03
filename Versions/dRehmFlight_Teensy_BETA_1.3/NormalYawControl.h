@@ -34,6 +34,7 @@ struct NormalYawConfig {
   // demand. 1 preserves the tested path; 0 removes only this lead, while the
   // gyroscopic compensation path remains independently controlled above.
   float transverseFeedbackLeadScale=1;
+  float transverseGyroDynamicLeadBlend=0; // Blend from cyclic to measured-vector phase lead.
   // Vision position hold is a separate ordinary-mode layer. It never feeds
   // the spin/braking/aligning path. Disabled by default until the camera
   // extrinsics and the CH7 SG switch are verified on the bench.
@@ -50,7 +51,7 @@ struct NormalYawOutput {
   // Exposed for waveform diagnostics: the attitude-loop transverse demand
   // before spin gyro coupling or cyclic phase lead is applied.
   Vec3 nominalTransverse{}, transverseGyro{};
-  bool active=false, limited=false, fault=false;
+  bool active=false, limited=false, yawAuthorityLimited=false, fault=false;
 };
 
 struct YawControlRequest {
@@ -64,8 +65,9 @@ class NormalYawControl {
  public:
   void reset(float heading=0) {
     active_=hadStick_=wasRateMode_=fault_=false; headingTarget_=heading;
-    targetRate_=rate_=integral_=allocationTime_=0;
+    targetRate_=rate_=integral_=allocationTime_=blockedYawResidual_=0;
     servo_=estimatedServo_=servoCenterDeg; allocation_={};
+    gyroLeadInitialized_=false;
     for (float &t : estimatedThrust_) t=0;
   }
   bool faulted() const { return fault_; }
@@ -134,6 +136,7 @@ class NormalYawControl {
     const float rateError=(targetRate_-rate_)*radians;
     const float rateKp=request.rateMode ? c.spinRateKp : c.rateKp;
     const float rateKi=request.rateMode ? c.spinRateKi : c.rateKi;
+    const float integralBeforeStep=integral_;
     const float proposed=clamp(integral_+rateKi*rateError*dt,-c.integralLimit,c.integralLimit);
     // CycloneControl's legacy collective/roll/pitch mix is expressed in
     // normalized command space. With independently calibrated rotor curves,
@@ -206,21 +209,28 @@ class NormalYawControl {
       // knob to both would not identify which path injects the oscillation.
       const Vec3 feedbackCommand=cyclicMotorLead(nominalTransverse,omega.z,
           c.motorLag,c.cyclicLeadScale*c.transverseFeedbackLeadScale);
-      const Vec3 gyroCommand=cyclicMotorLead({coupling.x,coupling.y,0},omega.z,
-          c.motorLag,c.cyclicLeadScale);
+      const Vec3 gyroCommand=transverseGyroCommand(c,{coupling.x,coupling.y,0},
+                                                   omega.z,headingRate,dt);
       target.y=feedbackCommand.x+gyroCommand.x;
       target.z=feedbackCommand.y+gyroCommand.y;
+    } else {
+      gyroLeadInitialized_=false;
     }
     allocationTime_+=dt;
     if (allocationTime_>=.005f) { // allocation 200 Hz; estimation/rate feedback 2 kHz
       allocation_=allocateYaw(c.model,target,torque,servo_,c.servoSlew*allocationTime_);
       allocationTime_=0;
       servo_=allocation_.servoDeg;
+      blockedYawResidual_=allocation_.yawAuthorityLimited ? allocation_.yawResidual : 0;
     } else {
       // Preserve the 2 kHz collective/roll/pitch response between yaw solves.
       // Only the servo position is held; motor targets are never held for 5 ms.
       allocation_=allocateFeasibleAt(c.model,target,torque,servo_);
-      allocation_.limited=allocation_.limited || std::fabs(allocation_.yawResidual)>.0001f;
+      allocation_.limited=allocation_.limited || std::fabs(allocation_.yawResidual)>yawAllocationTolerance;
+      // Preserve the direction of a confirmed constraint between servo solves.
+      // A reversed or newly reachable demand may unwind immediately.
+      allocation_.yawAuthorityLimited=std::fabs(allocation_.yawResidual)>yawAllocationTolerance &&
+          allocation_.yawResidual*blockedYawResidual_>0;
     }
     if (!allocation_.valid) { fault_=true; out.fault=true; return out; }
     const float lagAlpha=dt/(c.servoLag+dt);
@@ -244,12 +254,15 @@ class NormalYawControl {
     const float residual=torque-estimated.torque.z;
     // Conditional integration plus bounded back calculation in rad/s^2.
     integral_=proposed;
-    if (allocation_.limited && rateError*residual>0) integral_-=rateKi*rateError*dt;
-    // Back-calculate only the allocator's amplitude/rate shortfall. Feeding
-    // normal servo lag/quantization back here would bias I against the plant
-    // dynamics and leave a persistent heading error.
-    if (allocation_.limited)
-      integral_+=c.antiWindupGain*(allocation_.achieved.torque.z-torque)/effectiveInertia*dt;
+    // In rate mode, a held or still-travelling servo cannot report an
+    // amplitude limit. Keep integrating sustained rate error as it moves.
+    const bool windingLimited=request.rateMode ? allocation_.yawAuthorityLimited : allocation_.limited;
+    const float limitingResidual=request.rateMode ? allocation_.yawResidual : residual;
+    if (windingLimited) {
+      if (rateError*limitingResidual>0)
+        integral_=request.rateMode ? integralBeforeStep : integral_-rateKi*rateError*dt;
+      integral_-=c.antiWindupGain*allocation_.yawResidual/effectiveInertia*dt;
+    }
     integral_=clamp(integral_,-c.integralLimit,c.integralLimit);
     out.motors={commands[0],commands[1],commands[2]};
     out.servoDeg=servo_; out.headingTarget=headingTarget_; out.rateTarget=targetRate_;
@@ -257,6 +270,7 @@ class NormalYawControl {
     out.residual=residual; out.integral=integral_; out.lift=estimated.force.z;
     out.liftScale=allocation_.liftScale; out.limited=allocation_.limited;
     out.attitudeScale=allocation_.attitudeScale;
+    out.yawAuthorityLimited=allocation_.yawAuthorityLimited;
     out.active=true; out.servoEstimated=estimatedServo_;
     out.torqueFeedforward=feedforward; out.rateAcceleration=targetAcceleration*degrees;
     out.torqueTarget={target.y,target.z,torque};
@@ -270,9 +284,40 @@ class NormalYawControl {
     return out;
   }
  private:
+  Vec3 transverseGyroCommand(const NormalYawConfig &c,Vec3 torque,float bodyYawRadS,
+                             float headingRateDps,float dt) {
+    const Vec3 cyclic=cyclicMotorLead(torque,bodyYawRadS,c.motorLag,c.cyclicLeadScale);
+    if (c.transverseGyroDynamicLeadBlend<=0 || c.cyclicLeadScale<=0) {
+      gyroLeadInitialized_=false;
+      return cyclic;
+    }
+    // The gyro torque follows the measured XY rates, whose oscillation can
+    // be much faster than heading rotation. Approximate the motor inverse
+    // with a 12 Hz filtered derivative of that vector in body coordinates.
+    if (!gyroLeadInitialized_) {
+      filteredGyroTorque_=torque;
+      gyroLeadInitialized_=true;
+    }
+    constexpr float filterHz=12;
+    constexpr float filterRadS=6.28318530718f*filterHz;
+    filteredGyroTorque_=filteredGyroTorque_+(torque-filteredGyroTorque_)*lowpassAlpha(filterHz,dt);
+    const float speedBlend=clamp((std::fabs(headingRateDps)-90.f)/60.f,0.f,1.f);
+    if (speedBlend<=0) return cyclic;
+    const float leadTime=std::fmin(c.motorLag,.05f)*c.cyclicLeadScale;
+    Vec3 lead=(torque-filteredGyroTorque_)*(filterRadS*leadTime);
+    // The lead contribution can be at most the magnitude of the coupling
+    // vector (or its recent value near a zero crossing).
+    const float limitSquared=std::fmax(torque.dot(torque),filteredGyroTorque_.dot(filteredGyroTorque_));
+    const float leadSquared=lead.dot(lead);
+    if (leadSquared>limitSquared) lead=lead*std::sqrt(limitSquared/leadSquared);
+    const float blend=c.transverseGyroDynamicLeadBlend*speedBlend*speedBlend*(3-2*speedBlend);
+    return cyclic+(torque+lead-cyclic)*blend;
+  }
+  Vec3 filteredGyroTorque_{};
+  bool gyroLeadInitialized_=false;
   bool active_=false,hadStick_=false,wasRateMode_=false,fault_=false;
   float headingTarget_=0,targetRate_=0,rate_=0,integral_=0,allocationTime_=0;
-  float servo_=90,estimatedServo_=90;
+  float servo_=90,estimatedServo_=90,blockedYawResidual_=0;
   float estimatedThrust_[3]{};
   Allocation allocation_{};
 };

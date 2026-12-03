@@ -9,7 +9,8 @@
 namespace tricopter {
 class FlightParameters {
  public:
-  static constexpr unsigned count=126;
+  static constexpr unsigned count=128;
+  static_assert(count<=RMP_PARAM_MAX,"Parameter table exceeds RemoteMCU capacity");
   void begin() {
     added_=0;
     add(1,"flight_enable",RMP_PARAM_BOOL,0,1,0);
@@ -79,6 +80,7 @@ class FlightParameters {
     add(104,"spin_overspeed_margin_deg_s",RMP_PARAM_F32,2,30,5);
     add(105,"spin_overspeed_dwell_s",RMP_PARAM_F32,.1,2,.25);
     add(106,"spin_rate_error_deg_s",RMP_PARAM_F32,2,30,8);
+    // Retain the legacy parameter ID for compatible readback; v28 has no tracking abort.
     add(107,"spin_rate_error_dwell_s",RMP_PARAM_F32,.3,5,1);
     add(108,"spin_tilt_error_deg",RMP_PARAM_F32,3,20,8);
     add(109,"spin_tilt_error_dwell_s",RMP_PARAM_F32,.2,2,.5);
@@ -104,6 +106,8 @@ class FlightParameters {
     add(129,"vision_max_tilt_deg",RMP_PARAM_F32,1,45,45);
     add(130,"vision_max_position_error_m",RMP_PARAM_F32,.05,2,.35f);
     add(131,"vision_command_slew_1_s",RMP_PARAM_F32,.01,10,1.5f);
+    add(132,"spin_xy_damping_scale",RMP_PARAM_F32,1,1.75,1);
+    add(133,"spin_gyro_dynamic_lead_blend",RMP_PARAM_F32,0,1,0);
     rmp_params_init(&parameters_,definitions_,count,nullptr,nullptr);
     rebuild();
   }
@@ -111,6 +115,7 @@ class FlightParameters {
   // defaults as a ground-station restore and publish both RAM views together.
   // The cold-boot limit is deliberately 90 deg/s (15 RPM): higher stages
   // must be written and read back while landed, never inherited at power-up.
+  // Keep the initial acceleration and braking ramps at 10 deg/s^2.
   bool applyNormalHoverAtStartup(uint32_t mac0) {
     if ((mac0 & 0xffffffu)!=0x1881bfu || fullRangeBenchTest || !yawFeedbackEnabled ||
         parameters_.revision!=1 || parameters_.count!=count) return false;
@@ -119,7 +124,7 @@ class FlightParameters {
       {1,RMP_PARAM_BOOL,1},    // Flight permission; SA still controls arming.
       {2,RMP_PARAM_BOOL,1},    // S1 selects spin, center selects ordinary flight.
       {75,RMP_PARAM_BOOL,1},   // Use provisional dynamics, keep model_verified false.
-      {82,RMP_PARAM_F32,360}, {83,RMP_PARAM_F32,60}, {84,RMP_PARAM_F32,1},
+      {82,RMP_PARAM_F32,90}, {83,RMP_PARAM_F32,10}, {84,RMP_PARAM_F32,1},
       {87,RMP_PARAM_BOOL,1},   // Heading laser.
       {97,RMP_PARAM_F32,10}, {108,RMP_PARAM_F32,12}, {110,RMP_PARAM_F32,.90f},
       {115,RMP_PARAM_F32,1}, {116,RMP_PARAM_F32,4.5f},
@@ -217,7 +222,7 @@ class FlightParameters {
     c.safety.stopRateDps=number(v,94); c.safety.stopDwellSeconds=number(v,95);
     c.safety.exitReferenceDps=number(v,96); c.safety.tiltCommandDps=number(v,97);
     c.safety.overspeedMarginDps=number(v,98); c.safety.overspeedDwellSeconds=number(v,99);
-    c.safety.rateErrorDps=number(v,100); c.safety.rateErrorDwellSeconds=number(v,101);
+    c.safety.rateErrorDps=number(v,100);
     c.safety.tiltErrorDeg=number(v,102); c.safety.tiltErrorDwellSeconds=number(v,103);
     c.safety.allocationMinScale=number(v,104); c.safety.allocationDwellSeconds=number(v,105);
     c.safety.brakingSettleSeconds=number(v,106);
@@ -239,6 +244,8 @@ class FlightParameters {
     c.vision.maxTiltDeg=number(v,123);
     c.vision.maxPositionErrorM=number(v,124);
     c.vision.commandSlewPerSecond=number(v,125);
+    c.reference.spinRateDampingScale=number(v,126);
+    c.transverseGyroDynamicLeadBlend=number(v,127);
     c.ready=a>0 && b>0 && d>0 && c.model.valid(false) && c.level.valid() &&
         (c.model.calibrated || c.initialModelEnabled);
     c.spinReady=c.ready && c.spin.valid() && c.safety.valid() && c.model.ixx>0 && c.model.iyy>0;

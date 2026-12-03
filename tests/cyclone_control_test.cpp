@@ -233,6 +233,47 @@ static void faultsAndFusion() {
   q={0,0,0,0};
   assert(!updateImu(q,{0,0,0},{0,0,1},dt,.04f));
 }
+static void spinRateDamping() {
+  const SpinDynamicsModel spin{};
+  const AttitudeReferenceConfig baseline{};
+  AttitudeReferenceConfig candidate=baseline;
+  candidate.spinRateDampingScale=1.75f;
+  auto check=[&](float yawRate,bool spinSelected,float expectedScale) {
+    CycloneControl ordinary, modified;
+    const PilotInput pilot{.108f,0,0,0,yawRate<0 ? -1.f : 1.f,spinSelected};
+    const Vec3 rate{7,-9,yawRate};
+    const auto before=ordinary.step(pilot,level,rate,dt,true,false,true,gains,&spin,&baseline);
+    const auto after=modified.step(pilot,level,rate,dt,true,false,true,gains,&spin,&candidate);
+    assert(before.mode==after.mode && before.yawTarget==after.yawTarget);
+    assert(near(after.roll,expectedScale*before.roll,1e-7f));
+    assert(near(after.pitch,expectedScale*before.pitch,1e-7f));
+  };
+  for (float direction : {-1.f,1.f}) {
+    check(direction*73,false,1);
+    check(direction*180,false,1);
+    check(direction*90,true,1);
+    check(direction*135,true,1.375f);
+    check(direction*180,true,1.75f);
+    check(direction*360,true,1.75f);
+  }
+  CycloneControl control;
+  PilotInput pilot{.108f,0,0,0,1,true};
+  auto tick=[&](float rate) {
+    return control.step(pilot,level,{7,-9,rate},dt,true,false,true,gains,&spin,&candidate);
+  };
+  const auto spinning=tick(180);
+  assert(spinning.mode==FlightMode::Spin);
+  pilot.spinRequested=false;
+  pilot.spin=0;
+  const auto braking=tick(180);
+  assert(braking.mode==FlightMode::Braking);
+  assert(spinning.roll==braking.roll && spinning.pitch==braking.pitch);
+  const auto slower=tick(90);
+  assert(slower.mode==FlightMode::Braking);
+  assert(near(slower.roll,spinning.roll/1.75f,1e-7f));
+  assert(near(slower.pitch,spinning.pitch/1.75f,1e-7f));
+}
+
 int main() {
   // Normal-mode A/B: a single change in measured pitch-rate feedback, not
   // a static trim or added pilot demand. Use both signs and zero rate.
@@ -248,6 +289,7 @@ int main() {
   radioAndNormal();
   phaseAndDamping();
   normalPitchTrim();
+  spinRateDamping();
   modesAndSaturation();
   faultsAndFusion();
   std::puts("Cyclone radio, reference frames, modes, saturation, faults and fusion passed");

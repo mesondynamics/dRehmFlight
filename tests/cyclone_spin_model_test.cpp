@@ -207,7 +207,7 @@ static void unifiedPlant(float spinSpeed,float servoLag,float inertiaScale=1,flo
     request.rateMode=refs.mode!=FlightMode::Normal;
     request.rateTargetDps=refs.yawTarget; request.attitude=q; request.gyroDps=gyro;
     out=control.step(c,refs.motors,refs.heading,refs.yawRate,pilot.yaw,dt,true,request);
-    reference.applyAllocationFeedback(out.liftScale,out.attitudeScale,out.limited,out.rateTarget);
+    reference.applyAllocationFeedback(out.liftScale,refs.mixScale*out.attitudeScale,out.yawAuthorityLimited,out.rateTarget,out.rateFiltered);
     assert(out.active && !out.fault);
     assert(std::fabs(out.servoDeg-lastServo)<=c.servoSlew*.0056f+.0001f);
     lastServo=out.servoDeg;

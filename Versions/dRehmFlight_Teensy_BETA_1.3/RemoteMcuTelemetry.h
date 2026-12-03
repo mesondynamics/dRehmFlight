@@ -1,6 +1,7 @@
 #pragma once
 #include "src/RemoteMcu/rmp.h"
 #include "CrsfFlightReceiver.h"
+#include "OpenMVVision.h"
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -12,7 +13,7 @@ constexpr unsigned channelCount = 32; // RemoteMCU v0.3 hard limit (agent + web)
 // remain confidence/tilt in normal mode. Channel 31 is raw OpenMV imageYaw.
 constexpr unsigned stateCount = 59;
 static_assert(8+stateCount*8+RMP_HEADER_SIZE+4<=512,"STATE must fit one nonblocking USB buffer");
-constexpr const char *buildId = "drehm-cyclone-rotor-v26-stick-target-20261203";
+constexpr const char *buildId = "drehm-cyclone-rotor-v33-gyro-phase-20261203";
 
 struct Snapshot {
   float values[channelCount];
@@ -57,6 +58,32 @@ class Telemetry {
     event={++motorSequence_,now,sa,throttle,{words[0],words[1],words[2]},
            receiverReady,armed,driverFault,uint8_t(padMask)};
     ++motorCount_;
+  }
+  // Record the last accepted pose and the first accepted pose after the pulse.
+  // Copy only on an edge or when a pending pulse is resolved. UART receipt
+  // times and camera board times are both preserved in the log.
+  void observeLaserPulse(uint32_t count, uint32_t pulseUs, uint32_t now,
+                         const tricopter::OpenMVVisionPose &latest,
+                         const tricopter::OpenMVVisionPose &lastValid,
+                         float correctionDeg=0, float correctionRateDps=0, uint32_t visionUpdates=0) {
+    if (laserWaiting_) {
+      const uint32_t afterUs=lastValid.receivedUs-laserPulseUs_;
+      if (lastValid.valid && afterUs>0 && afterUs<=laserAfterWindowUs) {
+        queueLaserPose(true,latest.valid,lastValid);
+        laserWaiting_=false;
+      } else if (static_cast<uint32_t>(now-laserPulseUs_)>=laserAfterWindowUs || count!=laserPulseCount_) {
+        queueLaserPose(true,latest.valid,{});
+        laserWaiting_=false;
+      }
+    }
+    if (count==laserPulseCount_) return;
+    laserPulseCount_=count;
+    laserPulseUs_=pulseUs;
+    laserCorrectionDeg_=correctionDeg;
+    laserCorrectionRateDps_=correctionRateDps;
+    laserVisionUpdates_=visionUpdates;
+    queueLaserPose(false,latest.valid,lastValid);
+    laserWaiting_=true;
   }
   // Seed once from a hardware-random nonzero boot nonce during setup. Boot time
   // in micros() can repeat after power cycling, which makes the Agent reject a
@@ -130,6 +157,9 @@ class Telemetry {
     } else if (motorCount_ && static_cast<uint32_t>(now-lastMotorLog_)>=50000u) {
       lastMotorLog_=now;
       sendMotorLog(port);
+    } else if (laserCount_ && static_cast<uint32_t>(now-lastLaserLog_)>=20000u) {
+      lastLaserLog_=now;
+      sendLaserLog(port);
     }
 
     uint8_t input[32];
@@ -172,6 +202,65 @@ class Telemetry {
     if (send(port,RMP_LOG,body,4+n)) {
       motorHead_=(motorHead_+1)%motorCapacity;
       --motorCount_;
+    }
+  }
+  struct LaserPoseEvent {
+    uint32_t count, pulseUs;
+    bool after, latestValid;
+    tricopter::OpenMVVisionPose pose;
+    float correctionDeg, correctionRateDps;
+    uint32_t visionUpdates;
+  };
+  void queueLaserPose(bool after, bool latestValid, const tricopter::OpenMVVisionPose &pose) {
+    if (laserCount_==laserCapacity) {
+      laserHead_=(laserHead_+1)%laserCapacity;
+      --laserCount_;
+      ++laserOverwritten_;
+    }
+    laserEvents_[(laserHead_+laserCount_)%laserCapacity]={laserPulseCount_,laserPulseUs_,after,latestValid,pose,
+        laserCorrectionDeg_,laserCorrectionRateDps_,laserVisionUpdates_};
+    ++laserCount_;
+  }
+
+  template<class SerialPort>
+  void sendLaserLog(SerialPort &port) {
+    // Fixed little-endian fields rendered as hex to keep the RMP LOG UTF-8
+    // compatible without floating-point formatting in the control loop.
+    constexpr char prefix[]="laser_pose_v2 ";
+    constexpr char hex[]="0123456789abcdef";
+    uint8_t fields[88];
+    uint8_t body[4+sizeof(prefix)-1+2*sizeof(fields)]={};
+    static_assert(sizeof(body)-4<=240,"Laser pose exceeds the RMP LOG text limit");
+    if (port.availableForWrite()<static_cast<int>(sizeof(body)+RMP_HEADER_SIZE+4)) return;
+    const LaserPoseEvent &event=laserEvents_[laserHead_];
+    const auto &p=event.pose;
+    rmp_put_u32(fields,event.count);
+    rmp_put_u32(fields+4,event.pulseUs);
+    rmp_put_u32(fields+8,p.receivedUs);
+    rmp_put_u32(fields+12,p.boardTimeMs);
+    rmp_put_u32(fields+16,laserOverwritten_);
+    rmp_put_u16(fields+20,p.sequence);
+    fields[22]=p.tagId;
+    fields[23]=unsigned(event.after) | (unsigned(event.latestValid)<<1) |
+        (unsigned(p.frameValid)<<2) | (unsigned(p.valid)<<3) | (unsigned(p.filtered)<<4);
+    const float pose[]={p.x,p.y,p.z,p.qw,p.qx,p.qy,p.qz,p.imageYawDeg,p.tiltDeg,
+                        p.tiltDirectionDeg,p.confidence,p.fps,p.height};
+    static_assert(24+sizeof(pose)+12==sizeof(fields),"Laser pose wire layout");
+    for (unsigned i=0;i<sizeof(pose)/sizeof(*pose);++i) rmp_put_f32(fields+24+4*i,pose[i]);
+    rmp_put_f32(fields+76,event.correctionDeg);
+    rmp_put_f32(fields+80,event.correctionRateDps);
+    rmp_put_u32(fields+84,event.visionUpdates);
+    body[0]=2;
+    rmp_put_u16(body+2,sizeof(body)-4);
+    std::memcpy(body+4,prefix,sizeof(prefix)-1);
+    for (unsigned i=0;i<sizeof(fields);++i) {
+      const unsigned offset=4+sizeof(prefix)-1+2*i;
+      body[offset]=hex[fields[i]>>4];
+      body[offset+1]=hex[fields[i]&0x0f];
+    }
+    if (send(port,RMP_LOG,body,sizeof(body))) {
+      laserHead_=(laserHead_+1)%laserCapacity;
+      --laserCount_;
     }
   }
   uint32_t nextSession() {
@@ -285,6 +374,14 @@ class Telemetry {
   unsigned motorHead_=0,motorCount_=0,lastMotorSignature_=0;
   bool motorObserved_=false;
   uint32_t motorSequence_=0,motorOverwritten_=0,lastMotorLog_=0;
+  static constexpr unsigned laserCapacity=8;
+  static constexpr uint32_t laserAfterWindowUs=200000;
+  LaserPoseEvent laserEvents_[laserCapacity]{};
+  unsigned laserHead_=0,laserCount_=0;
+  uint32_t laserPulseCount_=0,laserPulseUs_=0,laserOverwritten_=0,lastLaserLog_=0;
+  bool laserWaiting_=false;
+  float laserCorrectionDeg_=0,laserCorrectionRateDps_=0;
+  uint32_t laserVisionUpdates_=0;
   uint32_t sampleSequence_=0,droppedSamples_=0,lastSample_=0,lastManagement_=0;
   bool wasConnected_=false,lastSafe_=false;
   unsigned management_=0;

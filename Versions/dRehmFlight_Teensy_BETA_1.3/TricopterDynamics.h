@@ -134,11 +134,14 @@ inline Vec3 angularAcceleration(Vec3 inertia,Vec3 omega,Vec3 torque) {
   return {net.x/inertia.x,net.y/inertia.y,net.z/inertia.z};
 }
 
+constexpr float yawAllocationTolerance=.0001f; // N m
+
 struct Allocation {
   float thrust[3];
   float servoDeg, liftScale, attitudeScale, yawResidual;
   Wrench achieved;
   bool valid, limited;
+  bool yawAuthorityLimited; // A physical or higher-priority constraint blocks correction.
 };
 
 // At a given servo angle, solve the exact 3x3 vertical force / roll / pitch
@@ -232,6 +235,7 @@ inline Allocation allocateYaw(const DynamicsModel &m,Vec3 target,float yaw,
   const float travelLow=low,travelHigh=high;
   low=std::fmax(low,previousServo-maxStep); high=std::fmin(high,previousServo+maxStep);
   float servo=clamp(previousServo,low,high);
+  bool yawBlocked=false;
   Allocation best=allocateFeasibleAt(m,target,yaw,servo);
   for (unsigned iteration=0;iteration<2;++iteration) {
     const float probe=travelHigh-servo>=servo-travelLow ? servo+.25f : servo-.25f;
@@ -242,9 +246,19 @@ inline Allocation allocateYaw(const DynamicsModel &m,Vec3 target,float yaw,
     if (!best.valid || !next.valid || std::fabs(bounded-servo)<1e-5f) break;
     const float gain=(next.achieved.torque.z-best.achieved.torque.z)/(bounded-servo);
     if (!std::isfinite(gain) || std::fabs(gain)<1e-6f) break;
-    const float candidate=clamp(servo+best.yawResidual/gain,low,high);
+    const float wanted=servo+best.yawResidual/gain;
+    const float candidate=clamp(wanted,low,high);
     const Allocation result=allocateFeasibleAt(m,target,yaw,candidate);
-    if (!allocationPreferred(result,best)) break;
+    if (!allocationPreferred(result,best)) {
+      // An admissible yaw step gives way to collective/attitude if those
+      // axes would lose authority at the new angle.
+      yawBlocked=!result.valid || result.liftScale<best.liftScale-.0001f ||
+          result.attitudeScale<best.attitudeScale-.0001f;
+      break;
+    }
+    const bool hardStop=(wanted<travelLow && candidate==travelLow) ||
+                        (wanted>travelHigh && candidate==travelHigh);
+    yawBlocked=hardStop && (result.yawResidual*best.yawResidual>0);
     servo=candidate; best=result;
   }
   if(best.valid && (best.liftScale<.9999f || best.attitudeScale<.9999f)) {
@@ -252,9 +266,16 @@ inline Allocation allocateYaw(const DynamicsModel &m,Vec3 target,float yaw,
     // requested yaw torque would prefer further motor tilt. Respect slew.
     const float relief=clamp(servoForTilt(m.rotor[2],0),low,high);
     const Allocation candidate=allocateFeasibleAt(m,target,yaw,relief);
-    if(allocationPreferred(candidate,best)) best=candidate;
+    if(allocationPreferred(candidate,best)) {
+      if (candidate.servoDeg!=best.servoDeg &&
+          std::fabs(candidate.yawResidual)>std::fabs(best.yawResidual)+yawAllocationTolerance)
+        yawBlocked=true;
+      best=candidate;
+    }
   }
-  best.limited=best.limited || std::fabs(best.yawResidual)>.0001f;
+  const bool yawResidual=std::fabs(best.yawResidual)>yawAllocationTolerance;
+  best.yawAuthorityLimited=best.valid && yawBlocked && yawResidual;
+  best.limited=best.limited || yawResidual;
   return best;
 }
 } // namespace tricopter

@@ -5,9 +5,104 @@
 #include <initializer_list>
 #include <cstdlib>
 
+// An actuator moving toward its target is different from an actuator that
+// has reached its travel limit. Cover both signs and the 200 Hz hold frames.
+static void spinYawAuthority() {
+  using namespace tricopter;
+  for (float sign : {-1.f,1.f}) {
+    auto c=syntheticYawConfig();
+    c.spin.maxRateDps=90;
+    c.spin.maxAccelDps2=30;
+    c.spin.feedforwardScale=0;
+    c.spinRateKi=1;
+    c.model.tiltLimitDeg=4;
+    c.servoSlew=5;
+    constexpr float dt=.0005f;
+    YawControlRequest request;
+    request.rateMode=true;
+    request.rateTargetDps=sign*90;
+    NormalYawControl controller;
+    const MotorMix lowCollective{.23f,.23f,.23f};
+    NormalYawOutput out;
+    bool sawTransient=false, sawHardStop=false;
+    for (unsigned i=0;i<45000;++i) {
+      const float previousIntegral=out.integral;
+      out=controller.step(c,lowCollective,0,0,0,dt,true,request);
+      assert(!out.fault);
+      if (i>1500 && out.limited && !out.yawAuthorityLimited && !sawHardStop &&
+          std::fabs(previousIntegral)<c.integralLimit-.001f) {
+        assert(sign*(out.integral-previousIntegral)>0);
+        sawTransient=true;
+      }
+      if (out.yawAuthorityLimited) sawHardStop=true;
+    }
+    assert(sawTransient && sawHardStop && out.yawAuthorityLimited);
+    // The signed constraint stops holding the integrator back when torque
+    // is requested in the opposite direction.
+    request.rateTargetDps=-sign*90;
+    bool released=false;
+    for (unsigned i=0;i<14000;++i) {
+      out=controller.step(c,lowCollective,0,0,0,dt,true,request);
+      assert(!out.fault);
+      if (out.rateTarget*sign<0 && !out.yawAuthorityLimited) released=true;
+    }
+    assert(released);
+  }
+}
+
+// The observed mode is a nearly circular XY rate at 3.85 Hz. Reproduce
+// its polarization for each spin direction and check the gyro path alone.
+static void dynamicGyroLead() {
+  using namespace tricopter;
+  auto baseline=syntheticYawConfig();
+  baseline.spin.maxRateDps=360;
+  baseline.cyclicLeadScale=1;
+  auto candidate=baseline;
+  candidate.transverseGyroDynamicLeadBlend=.8f;
+  constexpr float dt=.0005f;
+  for (float direction : {-1.f,1.f}) {
+    NormalYawControl oldControl, newControl;
+    Vec3 oldMoment{}, newMoment{};
+    double oldWork=0, newWork=0;
+    for (unsigned i=0;i<6000;++i) {
+      const float phase=6.28318530718f*3.85f*i*dt;
+      const float headingRate=direction*180;
+      YawControlRequest request;
+      request.rateMode=true;
+      request.rateTargetDps=headingRate;
+      request.gyroDps={12*std::cos(phase),-direction*12*std::sin(phase),headingRate};
+      const auto oldOut=oldControl.step(baseline,{.5f,.5f,.5f},0,headingRate,0,dt,true,request);
+      const auto newOut=newControl.step(candidate,{.5f,.5f,.5f},0,headingRate,0,dt,true,request);
+      assert(!oldOut.fault && !newOut.fault);
+      assert(oldOut.rateTarget==newOut.rateTarget && oldOut.couplingTorque.z==newOut.couplingTorque.z);
+      const Vec3 oldCommand{oldOut.torqueTarget.x,oldOut.torqueTarget.y,0};
+      const Vec3 newCommand{newOut.torqueTarget.x,newOut.torqueTarget.y,0};
+      oldMoment=oldMoment+(oldCommand-oldMoment)*(dt/(baseline.motorLag+dt));
+      newMoment=newMoment+(newCommand-newMoment)*(dt/(baseline.motorLag+dt));
+      if (i>=2000) {
+        const Vec3 xy{request.gyroDps.x,request.gyroDps.y,0};
+        oldWork+=oldMoment.dot(xy);
+        newWork+=newMoment.dot(xy);
+      }
+    }
+    assert(oldWork>0 && newWork<.70*oldWork);
+    for (bool spin : {true,false}) {
+      YawControlRequest request;
+      request.rateMode=spin;
+      request.rateTargetDps=direction*90;
+      request.gyroDps={30,20,direction*90};
+      const auto oldOut=oldControl.step(baseline,{.5f,.5f,.5f},0,direction*90,0,dt,true,request);
+      const auto newOut=newControl.step(candidate,{.5f,.5f,.5f},0,direction*90,0,dt,true,request);
+      assert(oldOut.torqueTarget.x==newOut.torqueTarget.x && oldOut.torqueTarget.y==newOut.torqueTarget.y);
+    }
+  }
+}
+
 int main() {
+  dynamicGyroLead();
   std::setvbuf(stdout,nullptr,_IONBF,0);
   using namespace tricopter;
+  spinYawAuthority();
   for (float lag : {.04f,.08f,.12f}) for (float direction : {-1.f,1.f}) {
     auto c=syntheticYawConfig(); c.servoLag=lag;
     NormalYawControl control;

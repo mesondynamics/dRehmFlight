@@ -228,7 +228,59 @@ static void motorDiagnostics() {
   assert(logs==16);
 }
 
+static void laserPoseDiagnostics() {
+  Port port;
+  port.capacity=512;
+  remote_mcu::Telemetry telemetry;
+  remote_mcu::Snapshot sample{};
+  assert(telemetry.setBootNonce(149));
+  tricopter::OpenMVVisionPose before{};
+  before.valid=before.frameValid=true;
+  before.receivedUs=189000;
+  before.sequence=7;
+  before.tagId=0;
+  before.imageYawDeg=-179;
+  auto after=before;
+  after.sequence=8;
+  after.receivedUs=224000;
+  after.imageYawDeg=177;
+  telemetry.observeLaserPulse(1,200000,200000,{},before,12.5f,1.375f,2);
+  telemetry.observeLaserPulse(1,200000,224000,after,after,13.f,1.5f,3);
+  telemetry.observeLaserPulse(2,430000,430000,after,after);
+  telemetry.observeLaserPulse(2,430000,630000,{},after);
+  for (uint32_t now=631000;now<790000;now+=500) telemetry.poll(port,sample,now);
+  unsigned logs=0;
+  const char prefix[]="laser_pose_v2 ";
+  for (const auto &frame:port.output) if (frame[5]==RMP_LOG) {
+    const std::string text(frame.begin()+32,frame.end()-4);
+    if (text.compare(0,sizeof(prefix)-1,prefix)) continue;
+    uint8_t data[88];
+    assert(text.size()==sizeof(prefix)-1+sizeof(data)*2);
+    for (unsigned i=0;i<sizeof(data);++i)
+      data[i]=static_cast<uint8_t>(std::stoul(text.substr(sizeof(prefix)-1+2*i,2),nullptr,16));
+    assert(rmp_get_u32(data)==(logs<2 ? 1u : 2u));
+    assert(rmp_get_u32(data+4)==(logs<2 ? 200000u : 430000u));
+    assert(rmp_get_u32(data+16)==0);
+    assert(rmp_get_u32(data+76)==(logs<2 ? 0x41480000u : 0u)); // 12.5 deg
+    assert(rmp_get_u32(data+80)==(logs<2 ? 0x3fb00000u : 0u)); // 1.375 deg/s
+    assert(rmp_get_u32(data+84)==(logs<2 ? 2u : 0u));
+    const unsigned flags[]={12,15,14,1};
+    assert(logs<4 && data[23]==flags[logs]);
+    if (logs<3) {
+      assert(rmp_get_u32(data+8)==(logs==0 ? 189000u : 224000u));
+      assert(rmp_get_u16(data+20)==(logs==0 ? 7 : 8));
+      const uint32_t yawBits=rmp_get_u32(data+52);
+      float yaw;
+      std::memcpy(&yaw,&yawBits,sizeof(yaw));
+      assert(yaw==(logs==0 ? -179.f : 177.f));
+    }
+    ++logs;
+  }
+  assert(logs==4);
+}
+
 int main() {
+  laserPoseDiagnostics();
   Port port;
   port.capacity=512; // Expanded STATE still fits one bounded USB transmit buffer.
   remote_mcu::Telemetry telemetry;
@@ -253,8 +305,8 @@ int main() {
   uint32_t now=1000;
   for (int i=0;i<50;++i,now+=500) telemetry.poll(port,sample,now);
   assert(port.output[0][5]==RMP_HELLO);
-  assert(remote_mcu::buildId==std::string("drehm-cyclone-rotor-v26-stick-target-20261203"));
-  assert(tricopter::FlightParameters::count==126);
+  assert(remote_mcu::buildId==std::string("drehm-cyclone-rotor-v33-gyro-phase-20261203"));
+  assert(tricopter::FlightParameters::count==128);
   assert(payload(port.output[0]).find(remote_mcu::buildId)!=std::string::npos);
   assert(payload(port.output[0]).find("teensy40-1881bf")!=std::string::npos);
   assert(payload(port.output[0]).find("\"safe_to_flash\":true")!=std::string::npos);

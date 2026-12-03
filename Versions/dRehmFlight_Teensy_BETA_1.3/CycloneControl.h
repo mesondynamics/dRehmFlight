@@ -148,7 +148,7 @@ class CycloneControl {
     if(haveSpinModel)
       supervisor_.update(safety,mode_!=FlightMode::Normal,spinRateLimit,
           haveFeedback ? allocatedRateTarget_ : yawRate_,measuredYawRate,
-          currentTiltError,
+          haveFeedback && filteredFeedbackValid_ ? allocatedFilteredRate_ : measuredYawRate,currentTiltError,
           haveFeedback ? allocatedLiftScale_ : 1,
           haveFeedback ? allocatedAttitudeScale_ : 1,
           haveFeedback && allocatedYawLimited_,
@@ -276,8 +276,17 @@ class CycloneControl {
     Vec3 relative = rotation.world({pilotGyro.x, -pilotGyro.y, -pilotGyro.z}) -
                     Vec3{0, 0, -referenceRate};
     relative = relative-up*relative.dot(up);
-    const float rollBase = gains.roll.kp*er-gains.roll.kd*relative.dot(forward);
-    const float pitchBase = gains.pitch.kp*ep+gains.pitch.kd*relative.dot(right);
+    // Blend only angular-rate damping, starting at 15 RPM and reaching
+    // full scale at 30 RPM. Use measured speed in both directions so
+    // the same blend unwinds through braking, before the normal handoff.
+    float dampingScale=1;
+    if (haveSpinModel && referenceConfig && referenceConfig->spinRateDampingScale!=1 &&
+        (mode_==FlightMode::Spin || mode_==FlightMode::Braking)) {
+      const float blend=clamp((std::fabs(measuredYawRate)-90.f)/90.f,0.f,1.f);
+      dampingScale+=blend*blend*(3-2*blend)*(referenceConfig->spinRateDampingScale-1);
+    }
+    const float rollBase = gains.roll.kp*er-gains.roll.kd*dampingScale*relative.dot(forward);
+    const float pitchBase = gains.pitch.kp*ep+gains.pitch.kd*dampingScale*relative.dot(right);
     // Keep the proven integral schedule referenced to 360 deg/s. A low spin
     // speed limit must not unexpectedly reduce normal-flight I bandwidth.
     const float rateFraction = clamp(std::fabs(measuredYawRate)/spinMaxDps,0,1);
@@ -335,9 +344,15 @@ class CycloneControl {
       integralPitch_=priorIntegralPitch_;
   }
   void applyAllocationFeedback(float liftScale,float attitudeScale,bool yawLimited,float rateTarget) {
+    applyAllocationFeedback(liftScale,attitudeScale,yawLimited,rateTarget,0);
+    filteredFeedbackValid_=false;
+  }
+  void applyAllocationFeedback(float liftScale,float attitudeScale,bool yawLimited,float rateTarget,
+                               float filteredRate) {
     applyAllocationLimits(liftScale<.9999f || attitudeScale<.9999f);
     allocatedLiftScale_=liftScale; allocatedAttitudeScale_=attitudeScale;
     allocatedYawLimited_=yawLimited; allocatedRateTarget_=rateTarget;
+    allocatedFilteredRate_=filteredRate; filteredFeedbackValid_=std::isfinite(filteredRate);
     feedbackValid_=active_;
   }
  private:
@@ -371,10 +386,10 @@ class CycloneControl {
   SpinSupervisor supervisor_;
   float stopRateTrend_=0;
   bool stopTrendInitialized_=false;
-  bool feedbackValid_=false,allocatedYawLimited_=false;
+  bool feedbackValid_=false,allocatedYawLimited_=false,filteredFeedbackValid_=false;
   bool previousSpinFeedback_=false;
   float previousSpinTarget_=0;
-  float allocatedLiftScale_=1,allocatedAttitudeScale_=1,allocatedRateTarget_=0;
+  float allocatedLiftScale_=1,allocatedAttitudeScale_=1,allocatedRateTarget_=0,allocatedFilteredRate_=0;
   float integralRoll_ = 0, integralPitch_ = 0;
   float priorIntegralRoll_=0, priorIntegralPitch_=0, requestedRoll_=0, requestedPitch_=0;
   YawServoControl yawControl_;

@@ -7,13 +7,13 @@ struct SpinSafetyConfig {
   float stopRateDps=2, stopDwellSeconds=.5f;
   float exitReferenceDps=20, tiltCommandDps=60;
   float overspeedMarginDps=5, overspeedDwellSeconds=.25f;
-  float rateErrorDps=8, rateErrorDwellSeconds=1;
+  float rateErrorDps=8; // Tracking telemetry and the stop-rate envelope.
   float tiltErrorDeg=8, tiltErrorDwellSeconds=.5f;
   float allocationMinScale=.95f, allocationDwellSeconds=.5f;
   float brakingSettleSeconds=5; // Added to the captured ideal stopping time.
   bool valid() const {
     const float positive[]={stopRateDps,stopDwellSeconds,exitReferenceDps,tiltCommandDps,
-      overspeedMarginDps,overspeedDwellSeconds,rateErrorDps,rateErrorDwellSeconds,
+      overspeedMarginDps,overspeedDwellSeconds,rateErrorDps,
       tiltErrorDeg,tiltErrorDwellSeconds,allocationDwellSeconds,brakingSettleSeconds};
     for(float value:positive) if(!std::isfinite(value) || value<=0) return false;
     return std::isfinite(allocationMinScale) && allocationMinScale>=.5f && allocationMinScale<1;
@@ -25,7 +25,8 @@ struct SpinSafetyConfig {
   }
 };
 enum SpinAbortReason : uint32_t {
-  spinOverspeed=1, spinRateError=2, spinTiltError=4,
+  // Bit 2 is reserved for the tracking abort in v27 and earlier.
+  spinOverspeed=1, spinTiltError=4,
   spinAllocation=8, spinBrakingTimeout=16
 };
 
@@ -46,16 +47,21 @@ class SpinSupervisor {
               float measuredRate,float tiltError,float liftScale,float attitudeScale,
               bool yawLimited,float brakingTime,float brakingBudget,float dt,
               bool accelerating=false) {
+    update(c,enabled,rateLimit,targetRate,measuredRate,measuredRate,tiltError,
+           liftScale,attitudeScale,yawLimited,brakingTime,brakingBudget,dt,accelerating);
+  }
+  void update(const SpinSafetyConfig &c,bool enabled,float rateLimit,float targetRate,
+              float measuredRate,float trackingRate,float tiltError,float liftScale,float attitudeScale,
+              bool yawLimited,float brakingTime,float brakingBudget,float dt,bool accelerating) {
     if(!enabled) { idle(); return; }
     dwell(overspeed_,std::fabs(measuredRate)>rateLimit+c.overspeedMarginDps,dt);
-    const float error=std::fabs(targetRate-measuredRate);
+    const float error=std::fabs(targetRate-trackingRate);
     dwell(rateError_,error>c.trackingLimit(accelerating),dt);
     dwell(tiltError_,tiltError>c.tiltErrorDeg,dt);
     dwell(allocation_,liftScale<c.allocationMinScale || attitudeScale<c.allocationMinScale ||
           (yawLimited && error>c.stoppedRate(rateLimit)),dt);
     uint32_t reason=0;
     if(overspeed_>=c.overspeedDwellSeconds) reason|=spinOverspeed;
-    if(rateError_>=c.rateErrorDwellSeconds) reason|=spinRateError;
     if(tiltError_>=c.tiltErrorDwellSeconds) reason|=spinTiltError;
     if(allocation_>=c.allocationDwellSeconds) reason|=spinAllocation;
     if(brakingTime>brakingBudget) reason|=spinBrakingTimeout;

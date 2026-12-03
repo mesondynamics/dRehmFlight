@@ -21,17 +21,17 @@ struct AbResult {
   float maxRingdownPeakRms=0;
   float maxRingdownTailRms=0;
   uint32_t abortReasons=0;
-  bool fault=false;
+  bool fault=false, reachedHold=false, returnedNormal=false;
 };
 
 static AbResult runCase(float scale,float requestedRate,float motorLag,float sign,
                         float feedbackLeadScale=1, float inertiaScale=1,
-                        float thrustScale=1) {
+                        float thrustScale=1, float collective=0) {
   FlightParameters parameters; parameters.begin();
   NormalYawConfig c=parameters.config();
   c.ready=true; c.spinReady=true; c.flightEnabled=true; c.spinEnabled=true;
   c.spin.maxRateDps=std::fabs(requestedRate);
-  c.spin.maxAccelDps2=30;
+  c.spin.maxAccelDps2=collective>0 ? 10 : 30;
   // Use a deliberately conservative 10-degree stress envelope; A0 itself
   // starts at 5 degrees (parameter 97), so this is not being presented as a
   // claim that the actual cold-start envelope is 10 degrees.
@@ -52,9 +52,10 @@ static AbResult runCase(float scale,float requestedRate,float motorLag,float sig
   const ControlGains gains{{.002f,.003f,.0005f},{.002f,.003f,.0005f},defaultYawGains()};
   CycloneControl reference; NormalYawControl yawControl;
   Quaternion q{1,0,0,0}; Vec3 omega{0,0,0};
-  const float throttle=motorCommand(c.model.rotor[0],c.model.massKg*9.81f/3);
+  const float throttle=collective>0 ? collective :
+      motorCommand(c.model.rotor[0],c.model.massKg*9.81f/3);
   float thrust[3]{};
-  for (float &value : thrust) value=c.model.massKg*9.81f/3;
+  for (unsigned r=0;r<3;++r) thrust[r]=motorThrust(physical.rotor[r],throttle);
   float servo=servoForTilt(physical.rotor[2],0), servoHold=servo;
   float lastServo=servo;
   AbResult result;
@@ -62,11 +63,12 @@ static AbResult runCase(float scale,float requestedRate,float motorLag,float sig
   double ringFirstSquared[2]{}; unsigned ringFirstSamples[2]{};
   double ringTailSquared[2]{}; unsigned ringTailSamples[2]{};
   constexpr float dt=.0005f;
-  constexpr float duration=16;
+  const float release=collective>0 ? 18 : 10;
+  const float duration=collective>0 ? 38 : 16;
   for (unsigned i=0;i<static_cast<unsigned>(duration/dt);++i) {
     const float t=i*dt;
     PilotInput pilot{throttle,0,0,0,0,false};
-    if (t>=2 && t<10) { pilot.spin=sign; pilot.spinRequested=true; }
+    if (t>=2 && t<release) { pilot.spin=sign; pilot.spinRequested=true; }
     // Two repeatable transverse disturbances during the constant-rate segment.
     if (t>=5 && t<5.15f) pilot.roll=.12f;
     if (t>=7 && t<7.15f) pilot.pitch=-.12f;
@@ -75,6 +77,9 @@ static AbResult runCase(float scale,float requestedRate,float motorLag,float sig
         &c.spin,&c.reference,&c.safety);
     if (refs.fault) { result.fault=true; break; }
     result.abortReasons=reference.supervisor().reasons();
+    if (refs.mode==FlightMode::Spin && t>10 && std::fabs(refs.yawRate-sign*requestedRate)<8)
+      result.reachedHold=true;
+    if (t>release && refs.mode==FlightMode::Normal) result.returnedNormal=true;
     YawControlRequest request;
     request.rateMode=refs.mode!=FlightMode::Normal;
     request.rateTargetDps=refs.yawTarget;
@@ -82,8 +87,8 @@ static AbResult runCase(float scale,float requestedRate,float motorLag,float sig
     const NormalYawOutput out=yawControl.step(c,refs.motors,refs.heading,refs.yawRate,
         pilot.yaw,dt,true,request);
     if (out.fault) { result.fault=true; break; }
-    reference.applyAllocationFeedback(out.liftScale,out.attitudeScale,out.limited,out.rateTarget);
-    result.minAttitudeScale=std::fmin(result.minAttitudeScale,out.attitudeScale);
+    reference.applyAllocationFeedback(out.liftScale,refs.mixScale*out.attitudeScale,out.yawAuthorityLimited,out.rateTarget,out.rateFiltered);
+    result.minAttitudeScale=std::fmin(result.minAttitudeScale,refs.mixScale*out.attitudeScale);
     result.minLiftScale=std::fmin(result.minLiftScale,out.liftScale);
     assert(std::fabs(out.servoDeg-lastServo)<=c.servoSlew*.0056f+.0001f);
     lastServo=out.servoDeg;
@@ -106,7 +111,7 @@ static AbResult runCase(float scale,float requestedRate,float motorLag,float sig
     result.peakTransverseRate=std::fmax(result.peakTransverseRate,transverse);
     result.peakTilt=std::fmax(result.peakTilt,
         std::acos(clamp(Rotation(q).bz.z,-1,1))*degrees);
-    if (t>=2 && t<10) { rateSquared+=transverse*transverse; ++rateSamples; }
+    if (t>=2 && t<release) { rateSquared+=transverse*transverse; ++rateSamples; }
     // Treat each injected disturbance as a bounded ringdown experiment. The
     // first and second half-windows are intentionally separate from the
     // whole-spin RMS so a stable average cannot hide a growing oscillation.
@@ -202,6 +207,24 @@ int main() {
               sign*rate,inertia,thrust,stress.transverseRateRms,stress.peakTransverseRate,
               stress.peakTilt,stress.maxRingdownGrowth,stress.minLiftScale);
         }
+      }
+    }
+  }
+  // Exercise the actual command range seen in the flight data. Rescale the
+  // synthetic plant to hover at this low command, but leave the controller's
+  // provisional thrust tables untouched. This is a sensitivity test, not a fit.
+  for (float throttle : {.228f,.275f}) {
+    FlightParameters parameters; parameters.begin();
+    const auto &model=parameters.config().model;
+    const float slopeScale=(model.massKg*9.81f/3)/motorThrust(model.rotor[0],throttle);
+    for (float sign : {-1.f,1.f}) {
+      for (float feedbackLead : {0.f,1.f}) {
+        const AbResult low=runCase(1,90,.08f,sign,feedbackLead,2,slopeScale,throttle);
+        std::printf("Low collective=%.3f rate=%+.0f lead=%.0f rms=%.2f peak=%.2f tilt=%.2f ring=%.2f attitude=%.3f abort=%u\n",
+            throttle,90*sign,feedbackLead,low.transverseRateRms,low.peakTransverseRate,
+            low.peakTilt,low.maxRingdownGrowth,low.minAttitudeScale,low.abortReasons);
+        assert(!low.fault && low.peakTilt<10 && low.peakTransverseRate<60);
+        if (feedbackLead==1) assert(low.abortReasons==0 && low.reachedHold && low.returnedNormal);
       }
     }
   }

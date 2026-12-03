@@ -111,7 +111,7 @@ static void run(float inertiaScale,float motorLag,float rotorMomentum,float maxR
     request.attitude=estimate;request.gyroDps=gyro;
     const auto out=controller.step(c,refs.motors,refs.heading,refs.yawRate,input.yaw,dt,true,request);
     assert(out.active && !out.fault);
-    reference.applyAllocationFeedback(out.liftScale,out.attitudeScale,out.limited,out.rateTarget);
+    reference.applyAllocationFeedback(out.liftScale,refs.mixScale*out.attitudeScale,out.yawAuthorityLimited,out.rateTarget,out.rateFiltered);
     if(i%40==0) heldServo=quantizedServoLogical(out.servoDeg);
     servo+=dt/(.16f+dt)*(heldServo-servo);
     const float command[]={out.motors.m2,out.motors.m4,out.motors.m3};
@@ -171,7 +171,7 @@ int main() {
   run(.5f,.04f,.015f);
   run(2,.08f,-.015f,360,false,1.5f,.4f,true);
   run(1,.04f,0,90,true);
-  run(2,.08f,-.015f,360,true,1.5f,.4f,true);
+  run(2,.08f,-.015f,360,true,1.5f,.4f);
   // Keep the ideal-model candidate covered, although PI4/2.5 was rejected
   // by actual 15RPM flight and is no longer the operational preset.
   run(1,.04f,0,360,false,4,2.5f);

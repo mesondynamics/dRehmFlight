@@ -29,6 +29,16 @@ OPENMV_YAW_BUILD = "drehm-cyclone-rotor-v23-openmv-yaw-20261203"
 OPENMV_YAW_MONITOR_BUILD = "drehm-cyclone-rotor-v24-openmv-yaw-monitor-20261203"
 SG_VISION_LOCK_BUILD = "drehm-cyclone-rotor-v25-sg-vision-lock-20261203"
 STICK_TARGET_BUILD = "drehm-cyclone-rotor-v26-stick-target-20261203"
+SPIN_DIAGNOSTICS_BUILD = "drehm-cyclone-rotor-v27-spin-diagnostics-20261203"
+NO_TRACKING_ABORT_BUILD = "drehm-cyclone-rotor-v28-no-tracking-abort-20261203"
+LASER_POSE_BUILD = "drehm-cyclone-rotor-v29-laser-pose-20261203"
+LASER_PHASE_BUILD = "drehm-cyclone-rotor-v30-laser-phase-20261203"
+LASER_30RPM_BUILD = "drehm-cyclone-rotor-v31-laser-30rpm-20261203"
+SPIN_DAMPING_BUILD = "drehm-cyclone-rotor-v32-spin-damping-20261203"
+GYRO_PHASE_BUILD = "drehm-cyclone-rotor-v33-gyro-phase-20261203"
+LASER_POSE_BUILDS = (LASER_POSE_BUILD, LASER_PHASE_BUILD, LASER_30RPM_BUILD, SPIN_DAMPING_BUILD, GYRO_PHASE_BUILD)
+LASER_POSE_PREFIXES = ("laser_pose_v1 ", "laser_pose_v2 ")
+SPIN_DIAGNOSTICS_BUILDS = (SPIN_DIAGNOSTICS_BUILD, NO_TRACKING_ABORT_BUILD, *LASER_POSE_BUILDS)
 XY_TRIM_BUILDS = (XY_TRIM_BUILD, XY_TRIM_5DEG_BUILD, HOVER_STARTUP_BUILD, SPIN_ENTRY_16_BUILD,
                   S1_DIRECT_BUILD, SPIN_RAMP_LASER_BUILD, TRANSVERSE_AB_BUILD,
                   TRANSVERSE_LEAD_AB_BUILD)
@@ -42,7 +52,7 @@ SUPPORTED_BUILDS = (BUILD, "drehm-cyclone-rotor-v3-entry-20261105",
                     "drehm-cyclone-rotor-v10-arm-guard-20261119",
                     "drehm-cyclone-rotor-v11-entry-888-20261119",
                     "drehm-cyclone-rotor-v12-dshot-resolution-20261119", HOVER_SLOPE_BUILD,
-                    *XY_TRIM_BUILDS, OPENMV_HOVER_BUILD, OPENMV_YAW_BUILD, OPENMV_YAW_MONITOR_BUILD, SG_VISION_LOCK_BUILD, STICK_TARGET_BUILD)
+                    *XY_TRIM_BUILDS, OPENMV_HOVER_BUILD, OPENMV_YAW_BUILD, OPENMV_YAW_MONITOR_BUILD, SG_VISION_LOCK_BUILD, STICK_TARGET_BUILD, *SPIN_DIAGNOSTICS_BUILDS)
 CHANNELS = (
     "S1_us", "servo_us", "mode", "phase_deg", "roll_input_us",
     "pitch_input_us", "heading_deg", "reference_deg", "target_rate_dps",
@@ -77,6 +87,14 @@ OPENMV_HOVER_CHANNELS = HOVER_SLOPE_CHANNELS[:28] + (
 OPENMV_YAW_MONITOR_CHANNELS = HOVER_SLOPE_CHANNELS[:28] + (
     "openmv_x_m", "openmv_y_m", "openmv_height_m", "openmv_image_yaw_deg"
 )
+
+# v27 multiplexes these eight slots by flight mode. Never aggregate the two
+# physical quantities carried by a slot into a single set of statistics.
+SPIN_DIAGNOSTIC_CHANNELS = {
+    11: "requested_torque_Nm", 12: "predicted_torque_Nm", 13: "integral_rad_s2",
+    14: "allocator_flags", 28: "lift_scale", 29: "effective_attitude_scale",
+    30: "tilt_error_deg", 31: "abort_bits",
+}
 
 
 def read_recording(path, *, include_parameter_pages=False):
@@ -165,6 +183,8 @@ def read_recording(path, *, include_parameter_pages=False):
             message = payload[4:].decode("utf-8")
             if message.startswith("motor "):
                 session["motor_events"].append({"dispatch_s": timestamp / 1e6, "level": level, "text": message})
+            elif message.startswith(LASER_POSE_PREFIXES):
+                session.setdefault("laser_pose_logs", []).append((timestamp, message))
     return sessions, frames, hashlib.sha256(data).hexdigest()
 
 
@@ -176,7 +196,7 @@ def summarize(session, start, end, build=None):
     if layout_build not in SUPPORTED_BUILDS:
         raise ValueError("Unknown firmware identity for waveform decoding")
     channels = CHANNELS
-    if layout_build in (OPENMV_YAW_MONITOR_BUILD, SG_VISION_LOCK_BUILD, STICK_TARGET_BUILD):
+    if layout_build in (OPENMV_YAW_MONITOR_BUILD, SG_VISION_LOCK_BUILD, STICK_TARGET_BUILD, *SPIN_DIAGNOSTICS_BUILDS):
         channels = OPENMV_YAW_MONITOR_CHANNELS
     elif layout_build in (OPENMV_HOVER_BUILD, OPENMV_YAW_BUILD):
         channels = OPENMV_HOVER_CHANNELS
@@ -202,15 +222,25 @@ def summarize(session, start, end, build=None):
     # Wrapped heading change is an estimator output, not an independent measurement.
     delta = sum((b[2][6] - a[2][6] + 180) % 360 - 180 for a, b in zip(rows, rows[1:]))
     stats = {}
+    spin_diagnostics = layout_build in SPIN_DIAGNOSTICS_BUILDS
+    column_data = []
     for index, name in enumerate(channels):
-        values = [row[2][index] for row in rows]
+        if spin_diagnostics and index in SPIN_DIAGNOSTIC_CHANNELS:
+            column_data.append((index, name, [v[index] for _, _, v in rows if v[2] == 0]))
+            column_data.append((index, SPIN_DIAGNOSTIC_CHANNELS[index],
+                                [v[index] for _, _, v in rows if v[2] != 0]))
+        else:
+            column_data.append((index, name, [v[index] for _, _, v in rows]))
+    for index, name, values in column_data:
+        if not values:
+            continue
         item = {"first": values[0], "last": values[-1], "min": min(values), "max": max(values)}
         if index in (3, 6, 7):
             sine = statistics.mean(math.sin(math.radians(v)) for v in values)
             cosine = statistics.mean(math.cos(math.radians(v)) for v in values)
             item.update(circular_mean_deg=math.degrees(math.atan2(sine, cosine)),
                         circular_resultant=math.hypot(sine, cosine))
-        elif index in (2, 31):
+        elif index == 2 or name in ("abort_bits", "allocator_flags") or (index == 31 and not spin_diagnostics):
             item["counts"] = {str(int(v)): values.count(v) for v in sorted(set(values))}
         else:
             item.update(mean=statistics.mean(values), stddev=statistics.pstdev(values))

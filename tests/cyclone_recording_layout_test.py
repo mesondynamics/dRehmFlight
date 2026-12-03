@@ -10,9 +10,10 @@ import zlib
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "cyclone"))
 from inspect_recording import (HOVER_SLOPE_BUILD, OPENMV_HOVER_BUILD, OPENMV_YAW_BUILD, OPENMV_YAW_MONITOR_BUILD,
                                SG_VISION_LOCK_BUILD, STICK_TARGET_BUILD, OPENMV_HOVER_CHANNELS,
+                               LASER_30RPM_BUILD, SPIN_DAMPING_BUILD, GYRO_PHASE_BUILD, LASER_PHASE_BUILD, LASER_POSE_BUILD, NO_TRACKING_ABORT_BUILD, SPIN_DIAGNOSTICS_BUILD,
                                TRANSVERSE_AB_BUILD, TRANSVERSE_LEAD_AB_BUILD,
                                TRANSVERSE_LEAD_CHANNELS, XY_TRIM_BUILDS, read_recording, summarize)
-from profile import PROFILE_DIR, PROFILE_FILES, validate
+from profile import PROFILE_DIR, PROFILE_FILES, load_profiles, validate
 
 
 V12 = "drehm-cyclone-rotor-v12-dshot-resolution-20261119"
@@ -40,6 +41,26 @@ def sample_boot(build):
 
 
 class CycloneRecordingLayoutTest(unittest.TestCase):
+    def test_spin_diagnostics_do_not_mix_hover_and_spin_units(self):
+        for build, version in ((SPIN_DIAGNOSTICS_BUILD, "v27"), (NO_TRACKING_ABORT_BUILD, "v28"),
+                               (LASER_POSE_BUILD, "v29"), (LASER_PHASE_BUILD, "v30"),
+                               (LASER_30RPM_BUILD, "v31"), (SPIN_DAMPING_BUILD, "v32"),
+                               (GYRO_PHASE_BUILD, "v33")):
+            with self.subTest(build=build):
+                session = sample_boot(build)
+                seq, (time_us, normal) = next(iter(session["rows"].items()))
+                spin = list(normal)
+                spin[2] = 2
+                spin[11:15] = [.07, .06, .25, 1.]
+                spin[28:32] = [1., .6875, 6., 8.]
+                session["rows"][seq + 1] = (time_us + 10000, spin)
+                stats = summarize(session, 0, 1)["channels"]
+                self.assertAlmostEqual(stats["requested_torque_Nm"]["mean"], .07)
+                self.assertAlmostEqual(stats["world_up_specific_force_filtered_g"]["mean"], 1.125)
+                self.assertEqual(stats["abort_bits"]["counts"], {"8": 1})
+                self.assertEqual(stats["effective_attitude_scale"]["min"], .6875)
+                validate(load_profiles(version), version)
+
     def test_channel_names_follow_the_firmware(self):
         force_layout = ["world_up_specific_force_filtered_g", "mean_wire_dshot_filtered_code",
                         "sensor_acc_x_g", "sensor_acc_y_g"]

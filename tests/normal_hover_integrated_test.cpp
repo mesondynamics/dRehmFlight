@@ -85,7 +85,7 @@ static Result runCase(float initialRoll, float initialPitch, float inertiaScale,
     const NormalYawOutput out=yawControl.step(c,refs.motors,refs.heading,refs.yawRate,
         pilot.yaw,dt,true,request);
     assert(!out.fault && out.active);
-    reference.applyAllocationFeedback(out.liftScale,out.attitudeScale,out.limited,out.rateTarget);
+    reference.applyAllocationFeedback(out.liftScale,out.attitudeScale,out.yawAuthorityLimited,out.rateTarget,out.rateFiltered);
     result.minAttitudeScale=std::fmin(result.minAttitudeScale,out.attitudeScale);
     result.minLiftScale=std::fmin(result.minLiftScale,out.liftScale);
     assert(std::fabs(out.servoDeg-lastServo)<=c.servoSlew*.0056f+.0001f);

@@ -124,6 +124,7 @@ constexpr float spinMaxDps = 360.0f;
 struct AttitudeReferenceConfig {
   float normalTilt=normalTiltDeg, spinTilt=10, generalizedYawMaxDps=20;
   float normalPitchTrimDeg=0; // Positive commands forward tilt at centered pitch.
+  float spinRateDampingScale=1; // Full transverse D multiplier at 30 RPM.
 };
 constexpr float yawSlewDps2 = 180.0f;
 constexpr float spinStoppedDps = 2.0f;
