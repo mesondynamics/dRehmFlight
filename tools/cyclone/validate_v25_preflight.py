@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail-closed offline verifier for the v25 OpenMV yaw-monitor preflight snapshot.
+"""Fail-closed offline verifier for the v25 SG vision-lock preflight snapshot.
 
 The verifier never contacts the Agent, gateway, receiver, OpenMV, or flight
 controller. It checks a saved RemoteMCU hello, a complete 126-parameter
@@ -165,6 +165,7 @@ def validate_local_contract():
     _require(source, 'openMvModeUpMinUs = 1750', "firmware CH7 mode")
     _require(source, 'openMvModeDownMaxUs = 1250', "firmware CH7 mode")
     _require(source, 'openMvVisionRequested', "firmware CH7 vision request")
+    _require(source, 'const float openMvModeValue', "firmware CH7 mode float encoding")
     _require(source, 'Serial4.begin(openMvVisionBaud)', "Serial4")
     _require(source, 'openMvVision.poll(Serial4', "Serial4 receive")
     _require(source, 'static_assert(openMvVisionRxPin', "Serial4 pin collision guard")
