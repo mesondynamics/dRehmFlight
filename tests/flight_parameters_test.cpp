@@ -47,17 +47,17 @@ static void normalHoverStartup() {
   assert(p.applyNormalHoverAtStartup(0x001881bf) && p.revision()==2);
   assert(p.config().ready && p.config().flightEnabled && p.config().initialModelEnabled);
   assert(!p.config().model.calibrated && p.config().spinEnabled && p.config().spinReady && p.config().laserEnabled);
-  assert(p.config().spin.maxRateDps==90 && p.config().spin.maxAccelDps2==30 && p.config().maxRateDps==20);
+  assert(p.config().spin.maxRateDps==360 && p.config().spin.maxAccelDps2==30 && p.config().maxRateDps==20);
   assert(p.config().motorLag==.04f && p.config().headingKp==.8f &&
          p.config().reference.normalPitchTrimDeg==-.5f && p.config().cyclicLeadScale==1 &&
          p.config().transverseGyroFeedforwardScale==1 && p.config().transverseFeedbackLeadScale==1);
   const auto startup=readAllParameters(p);
   // CRC32 of the 126 wire entries (ID, type, reserved, little-endian value)
-  // in the current startup preset with #2=1 and the safe cold-boot #82=90.
+  // in the current startup preset with #2=1 and the 60 RPM cold-boot #82=360.
   // Includes every other default.
-  assert(rmp_crc32(startup.data(),startup.size())==0x85a5a5eeu);
+  assert(rmp_crc32(startup.data(),startup.size())==0xf45050cbu);
   tricopter::FlightParameters remote; remote.begin();
-  assert(batch(remote,{{1,1,RMP_PARAM_BOOL},{2,1,RMP_PARAM_BOOL},{75,1,RMP_PARAM_BOOL},{82,90},{83,30},{84,1},
+  assert(batch(remote,{{1,1,RMP_PARAM_BOOL},{2,1,RMP_PARAM_BOOL},{75,1,RMP_PARAM_BOOL},{82,360},{83,30},{84,1},
                        {87,1,RMP_PARAM_BOOL},{97,5},{115,1},{116,4.5f},{117,-.5f},{118,1},{119,1},{120,1,RMP_PARAM_BOOL}})[8]==RMP_APPLIED);
   assert(readAllParameters(remote)==startup);
   // RAM edits survive a telemetry reconnect. A new cold boot uses the fixed
@@ -162,13 +162,13 @@ int main() {
     assert(batch(p,{{86,invalid}})[8]!=RMP_APPLIED);
     assert(p.revision()==laserRevision);
   }
-  assert(batch(p,{{82,90},{115,1}})[8]==RMP_APPLIED);
-  assert(p.config().spin.maxRateDps==90 && p.config().cyclicLeadScale==1);
+  assert(batch(p,{{82,360},{115,1}})[8]==RMP_APPLIED);
+  assert(p.config().spin.maxRateDps==360 && p.config().cyclicLeadScale==1);
   const auto spinRevision=p.revision();
   assert(batch(p,{{82,360.1f}})[8]!=RMP_APPLIED);
   assert(batch(p,{{115,1.01f}})[8]==RMP_OUT_OF_RANGE);
   assert(batch(p,{{115,.5f}},false)[8]==RMP_UNSAFE);
-  assert(p.revision()==spinRevision && p.config().spin.maxRateDps==90);
+  assert(p.revision()==spinRevision && p.config().spin.maxRateDps==360);
   assert(batch(p,{{116,4.5f}})[8]==RMP_APPLIED);
   assert(std::fabs(p.config().laser.phaseLeadSeconds-.0045f)<1e-6f);
   const auto phaseRevision=p.revision();

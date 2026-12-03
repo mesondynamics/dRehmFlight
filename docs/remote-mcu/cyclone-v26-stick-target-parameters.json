@@ -4,7 +4,7 @@
   "parameter_count": 126,
   "profile": "drehmflight-cyclone-rotor-v26",
   "scope": "RAM only; never save to flash during flight work",
-  "baseline": "先完整读回 126 项；视觉锁定由启动固化开启（ID 120=1），只有 CH7 上档才进入二维码视觉锁定，中/下档仍是普通自稳。锁定后摇杆调整 tag-relative 目标位姿，不再直接叠加姿态指令。经断桨串口、CH7 三档、坐标方向、摇杆目标调整和视觉丢失测试后再上机。",
+  "baseline": "先完整读回 126 项；视觉锁定由启动固化开启（ID 120=1），自旋上限 60 RPM（ID 82=360），只有 CH7 上档才进入二维码视觉锁定，中/下档仍是普通自稳。锁定后摇杆调整 tag-relative 目标位姿，不再直接叠加姿态指令。经断桨串口、CH7 三档、坐标方向、摇杆目标调整和视觉丢失测试后再上机。",
   "write_gate": [
     "SA 停机位、油门最低、遥控链路在线",
     "飞机落地固定，三台电机无输出；禁止空中写参数或保存参数",
@@ -35,7 +35,7 @@
     {
       "id": 82,
       "type": 1,
-      "value": 90
+      "value": 360
     },
     {
       "id": 83,

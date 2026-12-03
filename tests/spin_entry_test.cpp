@@ -20,7 +20,7 @@ struct Rig {
   Rig() {
     parameters.begin();
     assert(parameters.applyNormalHoverAtStartup(0x1881bf));
-    assert(parameters.config().spin.maxRateDps==90); // Safe cold-boot stage.
+    assert(parameters.config().spin.maxRateDps==360); // 60 RPM flight stage.
   }
   void setSpinMax(float dps) {
     static uint64_t requestId=1;

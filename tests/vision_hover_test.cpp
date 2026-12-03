@@ -58,6 +58,14 @@ int main() {
   assert(out.active);
   assert(out.rollCorrection < 0);
   assert(out.pitchCorrection > 0);
+  // H=.70 is above the .75 target (smaller distance): throttle must reduce.
+  assert(out.throttleCorrection < 0);
+
+  const auto below = pose(.05f, .04f, .80f);
+  for (int i = 0; i < 30; ++i)
+    out = tick(c, below, true, true, .30f, 0, 0, cfg, 500000 + i * 10000u);
+  assert(out.active);
+  // H=.80 is below the .75 target: throttle must increase.
   assert(out.throttleCorrection > 0);
 
   // A body-mounted camera moves the tag in the image when the aircraft tilts.
@@ -109,7 +117,7 @@ int main() {
   assert(out.active);
   assert(out.targetX > initialX + .15f);
   assert(out.targetY < initialY - .15f);
-  assert(out.targetHeight > initialHeight + .05f);
+  assert(out.targetHeight < initialHeight - .05f);
   assert(std::fabs(out.baseThrottle - .30f) < 1e-6f);
   assert(out.rollCorrection > 0);
   assert(out.pitchCorrection > 0);
@@ -138,6 +146,21 @@ int main() {
     y = tick(cy, offset, true, true, .30f, 0, 0, cfg, 6400000, 0, 0, 0);
     assert(std::fabs(y.targetX - .10f) < 1e-4f &&
            std::fabs(y.targetY) < 1e-4f);
+  }
+
+  // S1 spin request must abort and fully release the visual layer; no QR
+  // correction may reach the motors/servo in spin mode.
+  {
+    VisionHoverController cs;
+    auto s = tick(cs, p0, true, true, .30f, 0, 0, cfg, 7000000);
+    for (int i=0; i<20; ++i)
+      s = tick(cs, p0, true, true, .30f, 0, 0, cfg, 7010000 + i*10000u);
+    assert(s.active);
+    s = cs.update(p0, true, 7300000, true, true, true, false, false,
+                  true, .30f, 0, 0, 0, 0, 0, .01f, cfg);
+    assert(s.state == VisionHoverState::Disabled && !s.active &&
+           s.rollCorrection == 0 && s.pitchCorrection == 0 &&
+           s.throttleCorrection == 0 && s.baseThrottle == 0);
   }
 
   // CH7 middle/down is a level, not a toggle: it immediately disables the

@@ -38,7 +38,7 @@ CH7 上档且视觉有效时：
 ```text
 Roll 右          -> 目标 OpenMV X 增大（机体向右）
 Pitch 前         -> 目标 OpenMV Y 减小（机体向前）
-Throttle 高于基准 -> 目标高度增大
+Throttle 高于基准 -> 目标 H 减小（爬升）；低于基准 -> 目标 H 增大（下降）
 ```
 
 默认调整速率和范围：
@@ -74,7 +74,7 @@ maxTargetHeightOffsetM    = 0.80 m
 
 ```text
 build/cyclone-v26-stick-target-20261203/dRehmFlight_Teensy_BETA_1.3.ino.hex
-SHA-256: 70781aa884b6251218c9af974a7c3159aa237f158d1be305d0c37d1f9967eae7
+SHA-256: efe0da9f29fecd44847e296047924b74e7b6094f13deafc189dfbcdc0e64c068
 ```
 
 ## 5. 台架验收
@@ -172,12 +172,33 @@ ID 120: 1（启动固化）
 
 ```text
 build/cyclone-v26-stick-target-20261203/dRehmFlight_Teensy_BETA_1.3.ino.hex
-SHA-256: 70781aa884b6251218c9af974a7c3159aa237f158d1be305d0c37d1f9967eae7
-boot after flash: 2152711624
+SHA-256: efe0da9f29fecd44847e296047924b74e7b6094f13deafc189dfbcdc0e64c068
+boot after flash: 2695425781
 ID 120: 1（启动固化）
 ```
 
-仍属于模型层面的后续项：视觉速度来自位置差分而不是 IMU/EKF；tag 平面不水平时投影仍有残差；50 Hz 视觉延迟尚未做时间戳预测。如果本轮仍不收敛，下一步应使用 OpenMV 四元数把位置投影到 tag 平面，或加入 IMU 预测的 alpha-beta/Kalman 速度观测器，而不是继续调增益。
+第四段飞行 `v26-vision-lock-flight4-20261203`（388 s，39,961 帧，0 丢帧）中水平圆轨迹已基本消失，但高度持续上下摆动。数据表明：
+
+- H 是相机到 tag 平面的距离，爬升时 H 减小；
+- 旧代码的 `errorHeight = targetHeight - pose.height` 符号反了，低于目标时反而减油门，形成高度正反馈；
+- 高度环只有 P，没有爬升率阻尼，H 在 0.56–1.4 m 间大幅摆动，而飞手油门输入基本不变。
+
+垂直模型修正：
+
+- `errorHeight = pose.height - targetHeight`，低于目标时为正，命令爬升；
+- 摇杆油门高于基准时目标 H 减小（爬升），低于基准时目标 H 增大（下降）；
+- 高度环改为“高度 P -> 爬升率目标（限幅 0.20 m/s）-> 爬升率误差 -> 油门修正”；
+- 爬升率由 H 差分估计并做 2 Hz 低通；
+- 保留高度目标限幅和油门修正限幅。
+
+S1 自旋：
+
+- 启动固化 `spin_enable=1`，`spin_max_deg_s=360`（60 RPM），`spin_max_accel_deg_s2=30`；
+- S1 仍需解锁、油门和越过中位死区才会进入 Spin；30°/s² 意味着约 12 s 才升到 60 RPM，不是瞬时满速；
+- 旋转模式在进入视觉层前就被 `normalMode/!spinRequested` 检查拦截，`leveledPose` 都不会执行，因此不会使用任何二维码位置数据；
+- 新增主机测试确保 spinRequested 时视觉修正、目标油门全部清零。
+
+仍属于模型层面的后续项：视觉速度来自位置差分而不是 IMU/EKF；tag 平面不水平时投影仍有残差；50 Hz 视觉延迟尚未做时间戳预测。如果高度仍有残差，下一步加入高度积分/基准油门自适应，而不是继续调 P。
 
 ## 7. 仍待确认
 

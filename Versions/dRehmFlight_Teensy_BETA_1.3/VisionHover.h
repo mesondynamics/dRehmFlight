@@ -32,6 +32,11 @@ struct VisionHoverConfig {
   float maxVelocityMps = .35f;
   float velocityGain = 1.5f;
   float velocityFilterHz = 3.0f;
+  // Height H is camera-to-tag distance: climbing decreases H. Use a
+  // climb-rate inner loop instead of a bare height P term.
+  float maxClimbRateMps = .20f;
+  float climbRateGain = .6f;
+  float heightVelocityFilterHz = 2.0f;
 
   bool valid() const {
     return std::isfinite(minConfidence) && minConfidence >= 0 && minConfidence <= 1 &&
@@ -60,7 +65,11 @@ struct VisionHoverConfig {
            maxVelocityMps <= 1 && std::isfinite(velocityGain) &&
            velocityGain >= 0 && velocityGain <= 10 &&
            std::isfinite(velocityFilterHz) && velocityFilterHz >= .5f &&
-           velocityFilterHz <= 20;
+           velocityFilterHz <= 20 && std::isfinite(maxClimbRateMps) &&
+           maxClimbRateMps > 0 && maxClimbRateMps <= 1 &&
+           std::isfinite(climbRateGain) && climbRateGain >= 0 &&
+           climbRateGain <= 10 && std::isfinite(heightVelocityFilterHz) &&
+           heightVelocityFilterHz >= .5f && heightVelocityFilterHz <= 20;
   }
 };
 
@@ -83,6 +92,7 @@ struct VisionHoverOutput {
   float targetX = 0, targetY = 0, targetHeight = 0;
   float baseThrottle = 0;
   float velocityX = 0, velocityY = 0;
+  float heightVelocity = 0;
   float errorX = 0, errorY = 0, errorHeight = 0;
   uint32_t transitionCount = 0;
 };
@@ -96,6 +106,7 @@ class VisionHoverController {
     targetX_ = targetY_ = targetHeight_ = baseThrottle_ = 0;
     originX_ = originY_ = originHeight_ = 0;
     velocityX_ = velocityY_ = 0;
+    heightVelocity_ = 0;
     haveVelocity_ = false;
     captureOnArm_ = true;
     targetYaw_ = 0;
@@ -113,6 +124,7 @@ class VisionHoverController {
     targetX_ = targetY_ = targetHeight_ = baseThrottle_ = 0;
     originX_ = originY_ = originHeight_ = 0;
     velocityX_ = velocityY_ = 0;
+    heightVelocity_ = 0;
     haveVelocity_ = false;
     captureOnArm_ = true;
     targetYaw_ = 0;
@@ -131,11 +143,6 @@ class VisionHoverController {
                            float pitchDeg, float yawDeg, float dt,
                            const VisionHoverConfig &cfg) {
     (void)nowUs;
-    // The camera is body-mounted, so pitching/rolling moves the tag in the
-    // image even when the aircraft has not translated. Project the measured
-    // camera vector through the current attitude before using it as a
-    // horizontal position error.
-    const OpenMVVisionPose pose = leveledPose(rawPose, rollDeg, pitchDeg);
     VisionHoverOutput out{};
     out.state = state_;
     out.transitionCount = transitionCount_;
@@ -161,6 +168,10 @@ class VisionHoverController {
       out.transitionCount = transitionCount_;
       return out;
     }
+    // Only touch the camera pose after normal-mode/CH7/armed checks pass, so
+    // S1 spin and manual modes cannot even consume QR data for the visual
+    // layer.
+    const OpenMVVisionPose pose = leveledPose(rawPose, rollDeg, pitchDeg);
     const bool rising = (switchHigh && !lastSwitchHigh_) ||
                         (contextRising && switchHigh);
     lastSwitchHigh_ = switchHigh;
@@ -276,14 +287,16 @@ class VisionHoverController {
         const float lowHeight =
             std::fmax(.10f, originHeight_ - cfg.maxTargetHeightOffsetM);
         targetHeight_ = clamp(
-            targetHeight_ + adjustHeight * cfg.targetAdjustHeightMps * step,
+            targetHeight_ - adjustHeight * cfg.targetAdjustHeightMps * step,
             lowHeight, originHeight_ + cfg.maxTargetHeightOffsetM);
         displayTargetX = targetX;
         displayTargetY = targetY;
 
         const float errorX = pose.x - targetX;
         const float errorY = pose.y - targetY;
-        const float errorHeight = targetHeight_ - pose.height;
+        // H is distance to the tag plane: positive error means the aircraft is
+        // below the target and needs to climb.
+        const float errorHeight = pose.height - targetHeight_;
         // Measured mounting at imageYaw=0:
         //   body +X (forward) -> OpenMV Y decreases
         //   body +Y (left)    -> OpenMV X decreases
@@ -305,9 +318,13 @@ class VisionHoverController {
         const float requestedPitch = clamp(
             -(targetVelY - velocityY_) * cfg.velocityGain,
             -cfg.maxXYCorrection, cfg.maxXYCorrection);
-        const float requestedThrottle = clamp(errorHeight * cfg.heightGainPerM,
-                                              -cfg.maxHeightCorrection,
-                                              cfg.maxHeightCorrection);
+        const float targetClimb = clamp(
+            errorHeight * cfg.heightGainPerM,
+            -cfg.maxClimbRateMps, cfg.maxClimbRateMps);
+        const float measuredClimb = -heightVelocity_;
+        const float requestedThrottle = clamp(
+            (targetClimb - measuredClimb) * cfg.climbRateGain,
+            -cfg.maxHeightCorrection, cfg.maxHeightCorrection);
         rollCorrection_ = approach(rollCorrection_, requestedRoll,
                                     cfg.commandSlewPerSecond * step);
         pitchCorrection_ = approach(pitchCorrection_, requestedPitch,
@@ -319,6 +336,7 @@ class VisionHoverController {
         out.errorHeight = errorHeight;
         out.velocityX = velocityX_;
         out.velocityY = velocityY_;
+        out.heightVelocity = heightVelocity_;
       }
     }
 
@@ -352,8 +370,10 @@ class VisionHoverController {
   }
   void resetVelocity(const OpenMVVisionPose &pose, uint32_t nowUs) {
     velocityX_ = velocityY_ = 0;
+    heightVelocity_ = 0;
     lastVisionX_ = pose.x;
     lastVisionY_ = pose.y;
+    lastVisionHeight_ = pose.height;
     lastVisionUs_ = pose.receivedUs ? pose.receivedUs : nowUs;
     haveVelocity_ = true;
   }
@@ -372,11 +392,16 @@ class VisionHoverController {
     }
     const float rawX = (pose.x - lastVisionX_) / dt;
     const float rawY = (pose.y - lastVisionY_) / dt;
+    const float rawH = (pose.height - lastVisionHeight_) / dt;
     const float alpha = clamp(6.283185307f * cfg.velocityFilterHz * dt, 0, 1);
+    const float alphaH =
+        clamp(6.283185307f * cfg.heightVelocityFilterHz * dt, 0, 1);
     velocityX_ += alpha * (rawX - velocityX_);
     velocityY_ += alpha * (rawY - velocityY_);
+    heightVelocity_ += alphaH * (rawH - heightVelocity_);
     lastVisionX_ = pose.x;
     lastVisionY_ = pose.y;
+    lastVisionHeight_ = pose.height;
     lastVisionUs_ = stamp;
   }
   static OpenMVVisionPose leveledPose(const OpenMVVisionPose &pose,
@@ -416,7 +441,8 @@ class VisionHoverController {
   float originX_ = 0, originY_ = 0, originHeight_ = 0;
   float targetYaw_ = 0;
   float velocityX_ = 0, velocityY_ = 0;
-  float lastVisionX_ = 0, lastVisionY_ = 0;
+  float lastVisionX_ = 0, lastVisionY_ = 0, lastVisionHeight_ = 0;
+  float heightVelocity_ = 0;
   uint32_t lastVisionUs_ = 0;
   bool haveVelocity_ = false;
   bool captureOnArm_ = true;
