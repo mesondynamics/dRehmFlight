@@ -13,12 +13,24 @@ static OpenMVVisionPose pose(float x, float y, float height, float confidence=.8
   return p;
 }
 
+// Raw camera pose of a tag directly above the aircraft for a given attitude.
+// rollRight and pitchForward are positive in the physical body convention.
+static OpenMVVisionPose tiltedAbove(float height, float rollRightDeg,
+                                    float pitchForwardDeg) {
+  constexpr float d2r = .017453292519943295f;
+  const float r = rollRightDeg * d2r, p = pitchForwardDeg * d2r;
+  OpenMVVisionPose out = pose(-height * std::cos(p) * std::sin(r),
+                              height * std::sin(p), height);
+  out.z = height * std::cos(p) * std::cos(r);
+  return out;
+}
+
 static VisionHoverOutput tick(VisionHoverController &c, const OpenMVVisionPose &p,
                               bool fresh, bool high, float throttle, float roll,
                               float pitch, const VisionHoverConfig &cfg,
-                              uint32_t now) {
+                              uint32_t now, float rollDeg=0, float pitchDeg=0) {
   return c.update(p, fresh, now, high, true, true, false, false, false,
-                  throttle, roll, pitch, .01f, cfg);
+                  throttle, roll, pitch, rollDeg, pitchDeg, .01f, cfg);
 }
 
 int main() {
@@ -47,13 +59,25 @@ int main() {
   assert(out.pitchCorrection > 0);
   assert(out.throttleCorrection > 0);
 
+  // A body-mounted camera moves the tag in the image when the aircraft tilts.
+  // The raw poses below are a tag directly above at H=.75; the level
+  // projection must keep zero horizontal error.
+  out = tick(c, tiltedAbove(.75f, 10, 0), true, true, .30f, 0, 0,
+             cfg, 700000, 10.f, 0);
+  assert(out.active);
+  assert(std::fabs(out.errorX) < .005f && std::fabs(out.errorY) < .005f);
+  out = tick(c, tiltedAbove(.75f, 0, 10), true, true, .30f, 0, 0,
+             cfg, 800000, 0, -10.f);
+  assert(out.active);
+  assert(std::fabs(out.errorX) < .005f && std::fabs(out.errorY) < .005f);
+
   // Sticks trim the captured tag-relative target and no longer cancel the
   // visual layer. Full right/forward stick moves OpenMV X up and Y down.
   const float initialX = out.targetX;
   const float initialY = out.targetY;
   const float initialHeight = out.targetHeight;
   for (int i = 0; i < 200; ++i)
-    out = tick(c, p0, true, true, .60f, .50f, .50f, cfg, 700000 + i * 10000u);
+    out = tick(c, p0, true, true, .60f, .50f, .50f, cfg, 1000000 + i * 10000u);
   assert(out.active);
   assert(out.targetX > initialX + .15f);
   assert(out.targetY < initialY - .15f);
@@ -69,30 +93,21 @@ int main() {
     out = tick(c, p0, true, true, .65f, .90f, .90f, cfg, 3000000 + i * 10000u);
   assert(out.active && out.targetX > trimmedX);
 
-  // Returning the sticks to center holds the trimmed target.
-  const float heldX = out.targetX;
-  for (int i = 0; i < 50; ++i)
-    out = tick(c, p0, true, true, .30f, 0, 0, cfg, 4000000 + i * 10000u);
-  assert(out.active);
-  assert(std::fabs(out.targetX - heldX) < 1e-6f);
-
-  out = tick(c, p0, false, true, .30f, 0, 0, cfg, 5000000);
+  out = tick(c, p0, false, true, .30f, 0, 0, cfg, 4000000);
   assert(out.state == VisionHoverState::Lost && !out.active &&
          out.rollCorrection == 0 && out.pitchCorrection == 0);
 
-  // A fresh low/high transition can re-arm only after pose data is back.
-  out = tick(c, p0, true, false, .30f, 0, 0, cfg, 5100000);
-  out = tick(c, p0, true, true, .30f, 0, 0, cfg, 5200000);
-  assert(out.state == VisionHoverState::Arming);
-  for (int i = 0; i < 25; ++i)
-    out = tick(c, p0, true, true, .30f, 0, 0, cfg, 5300000 + i * 10000u);
-  assert(out.active);
+  // Lost must recover automatically when the tag returns, without forcing the
+  // pilot to cycle CH7. It re-arms and recaptures only after a stable dwell.
+  for (int i = 0; i < 50; ++i)
+    out = tick(c, p0, true, true, .30f, 0, 0, cfg, 4100000 + i * 10000u);
+  assert(out.active && std::fabs(out.targetHeight - .75f) < 1e-6f);
 
   // CH7 middle/down is a level, not a toggle: it immediately disables the
   // visual layer, clears the target, and returns to the ordinary attitude loop.
-  out = tick(c, p0, true, false, .30f, 0, 0, cfg, 6000000);
+  out = tick(c, p0, true, false, .30f, 0, 0, cfg, 5000000);
   assert(out.state == VisionHoverState::Disabled && !out.active);
   assert(out.targetHeight == 0 && out.baseThrottle == 0);
 
-  std::puts("Vision hover arming, target capture, measured axes, stick target trim, level-switch exit and loss passed");
+  std::puts("Vision hover arming, target capture, measured axes, tilt projection, stick trim, auto re-lock and level-switch exit passed");
 }

@@ -80,7 +80,7 @@ class VisionHoverController {
   void reset() {
     state_ = VisionHoverState::Disabled;
     lastSwitchHigh_ = lastContext_ = false;
-    armingTime_ = validTime_ = 0;
+    armingTime_ = validTime_ = recoverTime_ = 0;
     targetX_ = targetY_ = targetHeight_ = baseThrottle_ = 0;
     originX_ = originY_ = originHeight_ = 0;
     rollCorrection_ = pitchCorrection_ = throttleCorrection_ = 0;
@@ -93,7 +93,7 @@ class VisionHoverController {
         armingTime_ != 0 || validTime_ != 0 ||
         rollCorrection_ != 0 || pitchCorrection_ != 0 || throttleCorrection_ != 0;
     state_ = VisionHoverState::Disabled;
-    armingTime_ = validTime_ = 0;
+    armingTime_ = validTime_ = recoverTime_ = 0;
     targetX_ = targetY_ = targetHeight_ = baseThrottle_ = 0;
     originX_ = originY_ = originHeight_ = 0;
     rollCorrection_ = pitchCorrection_ = throttleCorrection_ = 0;
@@ -103,13 +103,19 @@ class VisionHoverController {
   // switchHigh is the CH7 three-position switch: high (up) selects QR vision
   // lock; middle/down abort the visual layer. It is a level, not a momentary
   // button, so releasing the switch immediately returns to self-stabilize.
-  VisionHoverOutput update(const OpenMVVisionPose &pose, bool poseFresh,
+  VisionHoverOutput update(const OpenMVVisionPose &rawPose, bool poseFresh,
                            uint32_t nowUs, bool switchHigh, bool armed,
                            bool normalMode, bool cut, bool fault,
                            bool spinRequested, float pilotThrottle,
-                           float pilotRoll, float pilotPitch, float dt,
+                           float pilotRoll, float pilotPitch, float rollDeg,
+                           float pitchDeg, float dt,
                            const VisionHoverConfig &cfg) {
     (void)nowUs;
+    // The camera is body-mounted, so pitching/rolling moves the tag in the
+    // image even when the aircraft has not translated. Project the measured
+    // camera vector through the current attitude before using it as a
+    // horizontal position error.
+    const OpenMVVisionPose pose = leveledPose(rawPose, rollDeg, pitchDeg);
     VisionHoverOutput out{};
     out.state = state_;
     out.transitionCount = transitionCount_;
@@ -140,6 +146,7 @@ class VisionHoverController {
     lastSwitchHigh_ = switchHigh;
 
     if (rising) {
+      recoverTime_ = 0;
       if (poseFresh) {
         state_ = VisionHoverState::Arming;
         armingTime_ = validTime_ = 0;
@@ -153,6 +160,22 @@ class VisionHoverController {
 
     if (state_ == VisionHoverState::Cancelled || state_ == VisionHoverState::Lost)
       clearCorrections();
+
+    // A brief tag dropout must not latch Lost until the pilot cycles CH7.
+    // Re-enter Arming after a stable fresh pose, then capture the new
+    // tag-relative position. Cancelled still requires an explicit switch cycle.
+    if (state_ == VisionHoverState::Lost) {
+      if (poseFresh && usablePose(pose, cfg)) {
+        recoverTime_ += step;
+        if (recoverTime_ >= cfg.validDwellSeconds) {
+          state_ = VisionHoverState::Arming;
+          armingTime_ = validTime_ = recoverTime_ = 0;
+          ++transitionCount_;
+        }
+      } else {
+        recoverTime_ = 0;
+      }
+    }
 
     if (state_ == VisionHoverState::Arming) {
       armingTime_ += step;
@@ -173,6 +196,7 @@ class VisionHoverController {
       }
       if (armingTime_ > cfg.validDwellSeconds * 4.0f + .5f) {
         state_ = VisionHoverState::Lost;
+        recoverTime_ = 0;
         clearCorrections();
         ++transitionCount_;
       }
@@ -181,6 +205,7 @@ class VisionHoverController {
     if (state_ == VisionHoverState::Active) {
       if (!poseFresh || !usablePose(pose, cfg)) {
         state_ = VisionHoverState::Lost;
+        recoverTime_ = 0;
         clearCorrections();
         ++transitionCount_;
       } else if (std::fabs(pose.x - targetX_) > cfg.maxPositionErrorM ||
@@ -265,6 +290,21 @@ class VisionHoverController {
     if (target < value - maxStep) return value - maxStep;
     return target;
   }
+  static OpenMVVisionPose leveledPose(const OpenMVVisionPose &pose,
+                                      float rollDeg, float pitchDeg) {
+    OpenMVVisionPose out = pose;
+    if (!pose.valid || !std::isfinite(rollDeg) || !std::isfinite(pitchDeg))
+      return out;
+    constexpr float degToRad = .017453292519943295f;
+    const float roll = rollDeg * degToRad;
+    const float pitch = -pitchDeg * degToRad; // logged pitch positive is nose-up
+    const float z = std::isfinite(pose.z) && pose.z > .01f ? pose.z : pose.height;
+    const float cr = std::cos(roll), sr = std::sin(roll);
+    const float cp = std::cos(pitch), sp = std::sin(pitch);
+    out.x = pose.x * cr + z * sr;
+    out.y = pose.y * cp + pose.x * sr * sp - z * cr * sp;
+    return out;
+  }
   static float deadband(float value, float width) {
     if (value > width) return (value - width) / (1 - width);
     if (value < -width) return (value + width) / (1 - width);
@@ -282,7 +322,7 @@ class VisionHoverController {
   VisionHoverState state_ = VisionHoverState::Disabled;
   bool lastSwitchHigh_ = false;
   bool lastContext_ = false;
-  float armingTime_ = 0, validTime_ = 0;
+  float armingTime_ = 0, validTime_ = 0, recoverTime_ = 0;
   float targetX_ = 0, targetY_ = 0, targetHeight_ = 0, baseThrottle_ = 0;
   float originX_ = 0, originY_ = 0, originHeight_ = 0;
   float rollCorrection_ = 0, pitchCorrection_ = 0, throttleCorrection_ = 0;

@@ -38,6 +38,8 @@ class OpenMVVisionReceiver {
     used_ = 0;
     latest_ = OpenMVVisionPose{};
     latest_.tagId = 255;
+    lastValid_ = OpenMVVisionPose{};
+    lastValid_.tagId = 255;
     lastFrameUs_ = 0;
     lastValidPoseUs_ = 0;
     haveSequence_ = false;
@@ -86,6 +88,13 @@ class OpenMVVisionReceiver {
   }
 
   const OpenMVVisionPose &latest() const { return latest_; }
+  const OpenMVVisionPose &lastValid() const { return lastValid_; }
+  // Brief invalid heartbeats must not erase an otherwise fresh pose. The
+  // controller may use the last accepted pose until maxAge expires, while
+  // telemetry still shows latest() and its explicit invalid/zero values.
+  const OpenMVVisionPose &controlPose() const {
+    return latest_.valid ? latest_ : lastValid_;
+  }
 
   bool online(uint32_t nowUs, uint32_t timeoutUs = 120000) const {
     return lastFrameUs_ != 0 && static_cast<uint32_t>(nowUs - lastFrameUs_) <= timeoutUs;
@@ -93,9 +102,10 @@ class OpenMVVisionReceiver {
 
   bool poseFresh(uint32_t nowUs, uint32_t timeoutUs = 120000,
                  float minConfidence = 0.05f) const {
-    return latest_.frameValid && latest_.valid && lastValidPoseUs_ != 0 &&
+    const OpenMVVisionPose &pose = controlPose();
+    return pose.frameValid && pose.valid && lastValidPoseUs_ != 0 &&
            static_cast<uint32_t>(nowUs - lastValidPoseUs_) <= timeoutUs &&
-           std::isfinite(minConfidence) && latest_.confidence >= minConfidence;
+           std::isfinite(minConfidence) && pose.confidence >= minConfidence;
   }
 
   uint32_t frameCount() const { return frameCount_; }
@@ -202,6 +212,7 @@ class OpenMVVisionReceiver {
         decoded.qy *= inv;
         decoded.qz *= inv;
         latest_ = decoded;
+        lastValid_ = decoded;
         lastValidPoseUs_ = nowUs;
         return Event::Pose;
       }
@@ -239,6 +250,7 @@ class OpenMVVisionReceiver {
   unsigned used_ = 0;
   uint8_t acceptedTagId_ = 0;
   OpenMVVisionPose latest_{};
+  OpenMVVisionPose lastValid_{};
   uint16_t lastSequence_ = 0;
   bool haveSequence_ = false;
   uint32_t lastFrameUs_ = 0, lastValidPoseUs_ = 0;

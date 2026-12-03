@@ -74,7 +74,7 @@ maxTargetHeightOffsetM    = 0.80 m
 
 ```text
 build/cyclone-v26-stick-target-20261203/dRehmFlight_Teensy_BETA_1.3.ino.hex
-SHA-256: 8ecdd69948c0ae55cfe5a5fa9ec7f857d2ab38e31a319082af9d64ccc4770af0
+SHA-256: d5eabcba7390f930e3506bafb2fa0b344cd766f0e8922d58bd3467ad4d8cbf8c
 ```
 
 ## 5. 台架验收
@@ -85,6 +85,7 @@ SHA-256: 8ecdd69948c0ae55cfe5a5fa9ec7f857d2ab38e31a319082af9d64ccc4770af0
 build: drehm-cyclone-rotor-v26-stick-target-20261203
 recording boot_id: 4038783315
 power-cycle boot_id: 2266688258
+latest flight boot_id: 2266688258
 parameters/channels/states: 126 / 32 / 59
 ID 120 vision_hover_enable: 1（断电重启后读回仍为 1）
 ```
@@ -108,7 +109,43 @@ ID 120 vision_hover_enable: 1（断电重启后读回仍为 1）
 5. CH7 回中/下档，确认状态 43 变化、视觉修正清零、状态 44/54/55 归零；
 6. 视觉丢失、SA cut、CH6 自旋选择、飞控故障均应退出视觉层。
 
-## 6. 仍待确认
+## 6. 2026-12-03 实飞问题与修正
+
+录制 `v26-vision-lock-flight-20261203`（229 s，23,637 帧，0 丢帧）显示：
+
+```text
+627.1 s   CH7 上档
+627.57 s  进入 Active，目标 H=0.682 m, X=0.103 m, Y=-0.031 m
+628.58 s  进入 Lost；之后 CH7 一直保持上档，未自动重新锁定
+655.6 s   CH7 回中，退出视觉层
+```
+
+现象是视觉锁定后飞机来回摆动并离开 tag 区域；手动搬回 tag 下方后，因为状态机已锁存在 Lost，未重新捕获目标，所以松手后仍会漂走。
+
+根因有两点：
+
+1. 相机随体安装，飞机俯仰/横滚时 tag 在图像中的位置会变化，但 v26 之前直接把原始 `OpenMV x/y` 当作水平位移误差，形成姿态—位置正反馈。
+2. 单帧无效心跳会把视觉状态锁到 Lost；旧逻辑必须重新拨 CH7 才能再次捕获。
+
+修正：
+
+- `VisionHover` 新增 `leveledPose()`：用当前 Roll/Pitch 和 OpenMV `z` 把原始相机向量投影到水平航向系，再计算目标误差。
+- `OpenMVVisionReceiver` 增加 `lastValid_/controlPose()`：短时无效心跳最多保持最近有效位姿 `maxAge`，不再因为单帧丢失立即失效。
+- `VisionHover` 的 Lost 状态在重新获得稳定有效位姿后自动回到 Arming 并重新捕获目标；Cancelled 仍要求显式拨 CH7 退出。
+- 普通模式状态 54/55 仍显示目标 X/Y，但现在是水平投影后的目标。
+
+新构建：
+
+```text
+build/cyclone-v26-stick-target-20261203/dRehmFlight_Teensy_BETA_1.3.ino.hex
+SHA-256: d5eabcba7390f930e3506bafb2fa0b344cd766f0e8922d58bd3467ad4d8cbf8c
+boot after flash: 1346111439
+ID 120: 1（启动固化）
+```
+
+修正后的飞行验证仍需进行，重点观察：锁定后是否还会持续漂移、Lost 后 tag 重新出现是否能自动恢复、以及摇杆目标调整是否正常。
+
+## 7. 仍待确认
 
 - 相机绕光轴安装、tag 平面不平、倾斜耦合尚未补偿。
 - 视觉锁定尚未实机飞行验证；ID 120 已由启动固化保持为 1，CH7 中/下档不会进入视觉层。

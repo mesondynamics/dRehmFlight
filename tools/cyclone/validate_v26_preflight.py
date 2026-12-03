@@ -24,7 +24,7 @@ OPENMV_SOURCE = FIRMWARE_DIR / "OpenMVVision.h"
 VISION_HOVER_SOURCE = FIRMWARE_DIR / "VisionHover.h"
 CRSF_SOURCE = FIRMWARE_DIR / "CrsfFlightReceiver.h"
 BUILD = "drehm-cyclone-rotor-v26-stick-target-20261203"
-HEX_SHA256 = "8ecdd69948c0ae55cfe5a5fa9ec7f857d2ab38e31a319082af9d64ccc4770af0"
+HEX_SHA256 = "d5eabcba7390f930e3506bafb2fa0b344cd766f0e8922d58bd3467ad4d8cbf8c"
 PARAMETER_COUNT = 126
 CHANNEL_COUNT = 32
 STATE_COUNT = 59
@@ -171,6 +171,8 @@ def validate_local_contract():
     _require(vision_hover, 'targetAdjustXYMps', "firmware stick target adjust")
     _require(vision_hover, 'targetAdjustHeightMps', "firmware stick target adjust")
     _require(vision_hover, 'baseThrottle', "firmware visual collective ownership")
+    _require(vision_hover, 'leveledPose', "firmware tilt compensation")
+    _require(vision_hover, 'recoverTime_', "firmware vision auto re-lock")
     _require(source, 'visionHoverOutput.baseThrottle', "firmware visual collective ownership")
     _require(source, 'visionTargetX', "firmware normal-mode target X diagnostic")
     _require(source, 'visionTargetY', "firmware normal-mode target Y diagnostic")
@@ -183,6 +185,8 @@ def validate_local_contract():
     _require(openmv, 'static constexpr uint8_t tail0 = 0x5a', "OpenMV frame")
     _require(openmv, 'static constexpr uint8_t tail1 = 0xa5', "OpenMV frame")
     _require(openmv, 'protocolVersion', "OpenMV frame")
+    _require(openmv, 'controlPose', "OpenMV last-valid hold")
+    _require(openmv, 'lastValid_', "OpenMV last-valid hold")
     _require(openmv, 'poseType', "OpenMV frame")
     _require(crsf, 'static constexpr unsigned channelCount = 16', "CRSF channel")
 

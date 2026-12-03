@@ -70,7 +70,9 @@ int main() {
 
   auto heartbeat = makeFrame(14, false);
   assert(feed(r, heartbeat, 160000) == OpenMVVisionReceiver::Event::Heartbeat);
-  assert(!r.latest().valid && !r.poseFresh(160001, 120000, .1f));
+  assert(!r.latest().valid && r.poseFresh(160001, 120000, .1f));
+  assert(r.controlPose().valid && std::fabs(r.controlPose().x - .03f) < 1e-6f &&
+         std::fabs(r.controlPose().height - .76f) < 1e-6f);
 
   // A dropped byte must not permanently lose framing; the following clean
   // frame is recovered by the bounded parser resynchronizer.
@@ -88,6 +90,9 @@ int main() {
   put16(nanPose.data() + 64, OpenMVVisionReceiver::crc16Ccitt(nanPose.data(), 64));
   assert(feed(r, nanPose, 220000) == OpenMVVisionReceiver::Event::Heartbeat);
   assert(r.invalidPoses() == 1 && !r.latest().valid);
+  assert(r.poseFresh(220001, 120000, .1f));
+  assert(r.controlPose().valid && std::fabs(r.controlPose().x + .04f) < 1e-6f);
+  assert(!r.poseFresh(400000, 120000, .1f));
 
-  std::puts("OpenMV 68-byte CRC parser, loss accounting, invalid-pose handling and resync passed");
+  std::puts("OpenMV 68-byte CRC parser, last-valid hold, loss accounting, invalid-pose handling and resync passed");
 }

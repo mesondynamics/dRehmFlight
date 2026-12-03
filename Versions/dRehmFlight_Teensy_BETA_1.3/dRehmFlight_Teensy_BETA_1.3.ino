@@ -645,14 +645,28 @@ void controlCyclone() {
     pilot.spinRequested=false;
 #endif
   const auto &config=flightParameters.config();
+  flightAttitude=DREHM_REMOTE_MCU ? config.level.attitude({q0,q1,q2,q3}) :
+      tricopter::Quaternion{q0,q1,q2,q3};
+  flightGyroDps=DREHM_REMOTE_MCU ? config.level.gyro({GyroX,GyroY,GyroZ}) :
+      tricopter::Vec3{GyroX,GyroY,GyroZ};
+  float visionRollDeg=0, visionPitchDeg=0;
+#if DREHM_REMOTE_MCU
+  const tricopter::Rotation body(flightAttitude);
+  roll_IMU=atan2f(body.by.z,body.bz.z)*tricopter::degrees;
+  pitch_IMU=asinf(tricopter::clamp(body.bx.z,-1,1))*tricopter::degrees;
+  yaw_IMU=body.heading();
+  visionRollDeg=roll_IMU;
+  visionPitchDeg=pitch_IMU;
+#endif
   const uint32_t visionAgeUs = static_cast<uint32_t>(config.vision.maxAgeSeconds * 1000000.0f + .5f);
   const bool visionFresh = openMvVision.poseFresh(current_time, visionAgeUs,
                                                    config.vision.minConfidence);
   visionHoverOutput = visionHover.update(
-      openMvVision.latest(), visionFresh, current_time, openMvVisionRequested(),
+      openMvVision.controlPose(), visionFresh, current_time, openMvVisionRequested(),
       armedFly, flightOutput.mode == tricopter::FlightMode::Normal,
       channel_5_pwm >= 1500, flightControl.faulted() || normalYawFaultLatched,
-      pilot.spinRequested, pilot.throttle, pilot.roll, pilot.pitch, dt, config.vision);
+      pilot.spinRequested, pilot.throttle, pilot.roll, pilot.pitch,
+      visionRollDeg, visionPitchDeg, dt, config.vision);
   if (visionHoverOutput.active) {
     // While locked, the sticks trim the tag-relative target inside
     // VisionHover. The visual loop therefore owns roll, pitch and collective;
@@ -662,16 +676,6 @@ void controlCyclone() {
     pilot.throttle = tricopter::clamp(
         visionHoverOutput.baseThrottle + visionHoverOutput.throttleCorrection, .06f, 1);
   }
-  flightAttitude=DREHM_REMOTE_MCU ? config.level.attitude({q0,q1,q2,q3}) :
-      tricopter::Quaternion{q0,q1,q2,q3};
-  flightGyroDps=DREHM_REMOTE_MCU ? config.level.gyro({GyroX,GyroY,GyroZ}) :
-      tricopter::Vec3{GyroX,GyroY,GyroZ};
-#if DREHM_REMOTE_MCU
-  const tricopter::Rotation body(flightAttitude);
-  roll_IMU=atan2f(body.by.z,body.bz.z)*tricopter::degrees;
-  pitch_IMU=asinf(tricopter::clamp(body.bx.z,-1,1))*tricopter::degrees;
-  yaw_IMU=body.heading();
-#endif
 #if DREHM_REMOTE_MCU
   const tricopter::ControlGains gains{
     {.01f*config.rollKp,.01f*config.rollKi,.01f*config.rollKd},
