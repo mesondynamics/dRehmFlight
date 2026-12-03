@@ -1,15 +1,15 @@
 {
-  "name": "v22 OpenMV 视觉悬停参数预设",
+  "name": "v25 CH7/SG 视觉锁定参数预设",
   "expected_build": "drehm-cyclone-rotor-v25-sg-vision-lock-20261203",
   "parameter_count": 126,
   "profile": "drehmflight-cyclone-rotor-v25",
   "scope": "RAM only; never save to flash during flight work",
-  "baseline": "先完整读回 126 项；视觉悬停默认关闭。只有断桨完成串口、CH9、坐标方向和视觉丢失测试后，才在落地状态写入视觉参数。",
+  "baseline": "先完整读回 126 项；视觉锁定默认关闭。CH7/SG 下档自稳、中档预留、上档二维码视觉锁定。只有断桨完成串口、CH7 三档、坐标方向和视觉丢失测试后，才在落地状态写入视觉参数。",
   "write_gate": [
     "SA 停机位、油门最低、遥控链路在线",
     "飞机落地固定，三台电机无输出；禁止空中写参数或保存参数",
     "写入后完整读回 126 项，确认 build_id、revision、ID、类型和值完全匹配",
-    "视觉使能前必须确认 OpenMV P14→Teensy Serial4 RX16、GND 共地、460800 8N1 和 CH9 按钮"
+    "视觉使能前必须确认 OpenMV P14→Teensy Serial4 RX16、GND 共地、460800 8N1，且 CH7 上档可进入视觉锁定、中/下档立即退出"
   ],
   "baseline_values": [
     {
@@ -148,11 +148,10 @@
     "value": 1,
     "required_checks": [
       "OpenMV frame CRC and sequence loss are clean",
-      "CH9 rising edge enters Arming only in ordinary mode",
+      "CH7 high enters Arming/Active only in ordinary mode; middle/down immediately aborts",
       "visual loss enters Lost and zeros corrections",
       "S1 spin selection bypasses visual corrections"
-    ],
-    "use": "仅在断桨和系留/低风险普通悬停测试中启用；先采集，不直接进入自旋。"
+    ]
   },
   "speed_steps": [
     {
@@ -176,5 +175,6 @@
     "视觉帧 CRC/序号持续异常",
     "Roll/Pitch 连续增大或保护原因出现",
     "视觉使能后进入自旋仍改变电机/舵机命令"
-  ]
+  ],
+  "use": "仅在断桨和系留/低风险普通悬停测试中启用；CH7 上档捕获并保持当前 tag-relative 位姿，先采集，不直接进入自旋。"
 }

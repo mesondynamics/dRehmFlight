@@ -889,7 +889,10 @@ void serviceRemoteMcu() {
   sample.state[38]=flightParameters.config().laserEnabled;
   sample.state[39]=maxLoopWorkUs; sample.state[40]=maxLoopPeriodUs;
   memcpy(&sample.state[41],&normalYawOutput.liftScale,4);
-  sample.state[42]=static_cast<uint32_t>(openMvMode()); // 0 down, 1 middle, 2 vision lock
+  // State 43/ID 43 is declared as float in RemoteMcuTelemetry, so store the
+  // mode through float bits; a raw uint32 would decode as a denormal.
+  const float openMvModeValue=static_cast<float>(openMvMode());
+  memcpy(&sample.state[42],&openMvModeValue,4); // 0 down, 1 middle, 2 vision lock
   const float visionTargetHeight=visionHoverOutput.targetHeight;
   memcpy(&sample.state[43],&visionTargetHeight,4);
   sample.state[44]=laserSync.lastPulseUs();

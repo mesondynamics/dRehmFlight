@@ -36,7 +36,7 @@ struct NormalYawConfig {
   float transverseFeedbackLeadScale=1;
   // Vision position hold is a separate ordinary-mode layer. It never feeds
   // the spin/braking/aligning path. Disabled by default until the camera
-  // extrinsics and the CH9 button are verified on the bench.
+  // extrinsics and the CH7 SG switch are verified on the bench.
   VisionHoverConfig vision{};
 };
 struct NormalYawOutput {

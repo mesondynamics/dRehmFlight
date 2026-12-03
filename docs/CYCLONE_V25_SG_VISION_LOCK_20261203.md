@@ -67,7 +67,7 @@ v25 **不把 yaw 放进运动控制**，只继续在波形 31 以 100 Hz 显示�
 
 ```text
 build/cyclone-v25-sg-vision-lock-20261203/dRehmFlight_Teensy_BETA_1.3.ino.hex
-SHA-256: 8ef1d2a2be4cf3e8a0c72395c742b49af27b6f27034784570d1fa63f3d471c31
+SHA-256: 23e3a16d5b87653778056cf496da5654fe92a99a79bebaee19206ce760af63af
 ```
 
 ## 6. 仍待确认
