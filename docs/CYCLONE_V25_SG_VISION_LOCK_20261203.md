@@ -63,14 +63,28 @@ v25 **不把 yaw 放进运动控制**，只继续在波形 31 以 100 Hz 显示�
 机体逆时针（左） -> imageYaw 增大
 ```
 
-## 5. 构建
+## 5. 烧录与台架核验
+
+2026-12-03 已通过 RemoteMCU 烧录 v25：
+
+```text
+boot_id: 1221396508
+sample_rate: ~100 Hz
+parameters/channels/states: 126 / 32 / 59
+state 43: 1.0（台架 CH7 中档）
+state 44: 0.0（未进入视觉锁定，无目标高度）
+```
+
+参数 `120 vision_hover_enable` 仍为 `0`。因此 CH7 上档只会把状态 43 切到 `2.0`，不会产生位置修正；这是有意的停机默认。断桨完成 CH7 三档、OpenMV 坐标和丢失测试后，再单独写入 ID 120=1。
+
+## 6. 构建
 
 ```text
 build/cyclone-v25-sg-vision-lock-20261203/dRehmFlight_Teensy_BETA_1.3.ino.hex
 SHA-256: 23e3a16d5b87653778056cf496da5654fe92a99a79bebaee19206ce760af63af
 ```
 
-## 6. 仍待确认
+## 7. 仍待确认
 
 - 目标位姿目前是“CH7 上档瞬间的当前位姿”；如果需要在锁定中调整 X/Y/H/yaw 目标，需要另行定义调整通道和范围。
 - 相机绕光轴安装、tag 平面不平、倾斜耦合尚未补偿。
