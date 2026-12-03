@@ -22,8 +22,12 @@ HOVER_STARTUP_BUILD = "drehm-cyclone-rotor-v16-hover-startup-20261119"
 SPIN_ENTRY_16_BUILD = "drehm-cyclone-rotor-v17-spin-entry-16-20261119"
 S1_DIRECT_BUILD = "drehm-cyclone-rotor-v18-s1-direct-20261119"
 SPIN_RAMP_LASER_BUILD = "drehm-cyclone-rotor-v19-spin-ramp-laser-20261119"
+TRANSVERSE_AB_BUILD = "drehm-cyclone-rotor-v20-transverse-ab-20261202"
+TRANSVERSE_LEAD_AB_BUILD = "drehm-cyclone-rotor-v21-transverse-lead-ab-20261203"
+OPENMV_HOVER_BUILD = "drehm-cyclone-rotor-v22-openmv-hover-20261203"
 XY_TRIM_BUILDS = (XY_TRIM_BUILD, XY_TRIM_5DEG_BUILD, HOVER_STARTUP_BUILD, SPIN_ENTRY_16_BUILD,
-                  S1_DIRECT_BUILD, SPIN_RAMP_LASER_BUILD)
+                  S1_DIRECT_BUILD, SPIN_RAMP_LASER_BUILD, TRANSVERSE_AB_BUILD,
+                  TRANSVERSE_LEAD_AB_BUILD)
 SUPPORTED_BUILDS = (BUILD, "drehm-cyclone-rotor-v3-entry-20261105",
                     "drehm-cyclone-rotor-v4-entry-hys-20261105",
                     "drehm-cyclone-rotor-v5-laser-20261105",
@@ -33,7 +37,8 @@ SUPPORTED_BUILDS = (BUILD, "drehm-cyclone-rotor-v3-entry-20261105",
                     "drehm-cyclone-rotor-v9-pitch-trim-20261119",
                     "drehm-cyclone-rotor-v10-arm-guard-20261119",
                     "drehm-cyclone-rotor-v11-entry-888-20261119",
-                    "drehm-cyclone-rotor-v12-dshot-resolution-20261119", HOVER_SLOPE_BUILD, *XY_TRIM_BUILDS)
+                    "drehm-cyclone-rotor-v12-dshot-resolution-20261119", HOVER_SLOPE_BUILD,
+                    *XY_TRIM_BUILDS, OPENMV_HOVER_BUILD)
 CHANNELS = (
     "S1_us", "servo_us", "mode", "phase_deg", "roll_input_us",
     "pitch_input_us", "heading_deg", "reference_deg", "target_rate_dps",
@@ -51,6 +56,18 @@ HOVER_SLOPE_CHANNELS = CHANNELS[:11] + (
 XY_TRIM_CHANNELS = HOVER_SLOPE_CHANNELS[:26] + (
     "ch7_x_trim_input_us", "ch8_y_trim_input_us"
 ) + HOVER_SLOPE_CHANNELS[28:]
+# v21 keeps the same two waveform slots in normal mode, but records the
+# exact pre-lead transverse attitude demand in spin/braking/aligning. The
+# analyzer selects the meaning from the mode column; this label prevents a
+# post-flight reader from mistaking Nm values for RC microseconds.
+TRANSVERSE_LEAD_CHANNELS = HOVER_SLOPE_CHANNELS[:26] + (
+    "normal_or_spin_nominal_transverse_x", "normal_or_spin_nominal_transverse_y"
+) + HOVER_SLOPE_CHANNELS[28:]
+# v22 replaces the timing/tilt/abort waveform slots with raw OpenMV pose
+# values so hover position errors can be fit against the same motor/IMU frame.
+OPENMV_HOVER_CHANNELS = HOVER_SLOPE_CHANNELS[:28] + (
+    "openmv_x_m", "openmv_y_m", "openmv_height_m", "openmv_confidence"
+)
 
 
 def read_recording(path, *, include_parameter_pages=False):
@@ -150,7 +167,11 @@ def summarize(session, start, end, build=None):
     if layout_build not in SUPPORTED_BUILDS:
         raise ValueError("Unknown firmware identity for waveform decoding")
     channels = CHANNELS
-    if layout_build in XY_TRIM_BUILDS:
+    if layout_build == OPENMV_HOVER_BUILD:
+        channels = OPENMV_HOVER_CHANNELS
+    elif layout_build == TRANSVERSE_LEAD_AB_BUILD:
+        channels = TRANSVERSE_LEAD_CHANNELS
+    elif layout_build in XY_TRIM_BUILDS:
         channels = XY_TRIM_CHANNELS
     elif layout_build == HOVER_SLOPE_BUILD:
         channels = HOVER_SLOPE_CHANNELS

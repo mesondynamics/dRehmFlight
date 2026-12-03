@@ -1,0 +1,12 @@
+{
+  "format_version": 1,
+  "id": "drehmflight-cyclone-rotor-device-v21",
+  "revision": 1,
+  "name": "横向陀螺补偿与横向反馈相位 A/B v21 · Teensy 4.0 / ESP32 192.168.0.134",
+  "data": {
+    "kind": "device",
+    "target_profile": "teensy40-usb",
+    "application_profile": "drehmflight-cyclone-rotor-v21",
+    "gateway_ip": "192.168.0.134"
+  }
+}

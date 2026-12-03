@@ -9,7 +9,7 @@
 namespace tricopter {
 class FlightParameters {
  public:
-  static constexpr unsigned count=112;
+  static constexpr unsigned count=126;
   void begin() {
     added_=0;
     add(1,"flight_enable",RMP_PARAM_BOOL,0,1,0);
@@ -90,11 +90,27 @@ class FlightParameters {
     add(115,"spin_cyclic_lead_scale",RMP_PARAM_F32,0,1,0);
     add(116,"laser_phase_lead_ms",RMP_PARAM_F32,0,30,0);
     add(117,"normal_pitch_trim_deg",RMP_PARAM_F32,-2,2,0);
+    add(118,"spin_transverse_gyro_scale",RMP_PARAM_F32,0,1,1);
+    add(119,"spin_feedback_lead_scale",RMP_PARAM_F32,0,1,1);
+    add(120,"vision_hover_enable",RMP_PARAM_BOOL,0,1,0);
+    add(121,"vision_min_confidence",RMP_PARAM_F32,0,.99,.10f);
+    add(122,"vision_valid_dwell_s",RMP_PARAM_F32,.05,3,.30f);
+    add(123,"vision_max_age_ms",RMP_PARAM_F32,40,500,120);
+    add(124,"vision_roll_gain_1_m",RMP_PARAM_F32,0,20,4);
+    add(125,"vision_pitch_gain_1_m",RMP_PARAM_F32,0,20,4);
+    add(126,"vision_height_gain_1_m",RMP_PARAM_F32,0,10,1.5f);
+    add(127,"vision_max_xy_correction",RMP_PARAM_F32,.02,.6,.20f);
+    add(128,"vision_max_height_correction",RMP_PARAM_F32,.01,.3,.12f);
+    add(129,"vision_max_tilt_deg",RMP_PARAM_F32,1,45,15);
+    add(130,"vision_max_position_error_m",RMP_PARAM_F32,.05,2,.35f);
+    add(131,"vision_command_slew_1_s",RMP_PARAM_F32,.01,10,1.5f);
     rmp_params_init(&parameters_,definitions_,count,nullptr,nullptr);
     rebuild();
   }
   // Applied once in setup on the flight-tested Teensy. Start from the same
   // defaults as a ground-station restore and publish both RAM views together.
+  // The cold-boot limit is deliberately 90 deg/s (15 RPM): higher stages
+  // must be written and read back while landed, never inherited at power-up.
   bool applyNormalHoverAtStartup(uint32_t mac0) {
     if ((mac0 & 0xffffffu)!=0x1881bfu || fullRangeBenchTest || !yawFeedbackEnabled ||
         parameters_.revision!=1 || parameters_.count!=count) return false;
@@ -103,10 +119,12 @@ class FlightParameters {
       {1,RMP_PARAM_BOOL,1},    // Flight permission; SA still controls arming.
       {2,RMP_PARAM_BOOL,1},    // S1 selects spin, center selects ordinary flight.
       {75,RMP_PARAM_BOOL,1},   // Use provisional dynamics, keep model_verified false.
-      {82,RMP_PARAM_F32,360}, {83,RMP_PARAM_F32,30}, {84,RMP_PARAM_F32,1},
+      {82,RMP_PARAM_F32,90},  {83,RMP_PARAM_F32,30}, {84,RMP_PARAM_F32,1},
       {87,RMP_PARAM_BOOL,1},   // Heading laser.
       {97,RMP_PARAM_F32,5}, {115,RMP_PARAM_F32,1}, {116,RMP_PARAM_F32,4.5f},
-      {117,RMP_PARAM_F32,-.5f} // Fixed normal pitch trim in addition to CH7/8.
+      {117,RMP_PARAM_F32,-.5f}, // Fixed normal pitch trim in addition to CH7/8.
+      {118,RMP_PARAM_F32,1},       // Keep transverse gyro A/B at the proven baseline.
+      {119,RMP_PARAM_F32,1}        // Keep attitude-feedback lead at the proven baseline.
     };
     uint32_t candidate[count];
     std::memcpy(candidate,parameters_.values,sizeof(candidate));
@@ -143,7 +161,8 @@ class FlightParameters {
       }
       const NormalYawConfig next=decode(candidate);
       if ((candidate[13] && !next.ready) || (candidate[0] && !next.ready) ||
-          (candidate[1] && !next.spinReady) || (next.laserEnabled && !next.laser.valid())) safe=false;
+          (candidate[1] && !next.spinReady) || (next.laserEnabled && !next.laser.valid()) ||
+          (next.vision.enabled && !next.vision.valid())) safe=false;
     }
     const uint32_t before=parameters_.revision;
     const size_t size=rmp_params_handle(&parameters_,kind,request,length,safe,response);
@@ -204,6 +223,20 @@ class FlightParameters {
     c.cyclicLeadScale=number(v,109);
     c.laser.phaseLeadSeconds=number(v,110)/1000;
     c.reference.normalPitchTrimDeg=number(v,111);
+    c.transverseGyroFeedforwardScale=number(v,112);
+    c.transverseFeedbackLeadScale=number(v,113);
+    c.vision.enabled=v[114];
+    c.vision.minConfidence=number(v,115);
+    c.vision.validDwellSeconds=number(v,116);
+    c.vision.maxAgeSeconds=number(v,117)/1000.0f;
+    c.vision.rollGainPerM=number(v,118);
+    c.vision.pitchGainPerM=number(v,119);
+    c.vision.heightGainPerM=number(v,120);
+    c.vision.maxXYCorrection=number(v,121);
+    c.vision.maxHeightCorrection=number(v,122);
+    c.vision.maxTiltDeg=number(v,123);
+    c.vision.maxPositionErrorM=number(v,124);
+    c.vision.commandSlewPerSecond=number(v,125);
     c.ready=a>0 && b>0 && d>0 && c.model.valid(false) && c.level.valid() &&
         (c.model.calibrated || c.initialModelEnabled);
     c.spinReady=c.ready && c.spin.valid() && c.safety.valid() && c.model.ixx>0 && c.model.iyy>0;

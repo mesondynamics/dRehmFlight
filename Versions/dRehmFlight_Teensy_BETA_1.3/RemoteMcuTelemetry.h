@@ -6,10 +6,10 @@
 #include <cstring>
 
 namespace remote_mcu {
-constexpr unsigned channelCount = 32; // RemoteMCU v0.3 hard limit (agent + web).
+constexpr unsigned channelCount = 32; // RemoteMCU v0.3 hard limit (agent + web). v22 reserves 28..31 for OpenMV pose.
 constexpr unsigned stateCount = 59;
 static_assert(8+stateCount*8+RMP_HEADER_SIZE+4<=512,"STATE must fit one nonblocking USB buffer");
-constexpr const char *buildId = "drehm-cyclone-rotor-v19-spin-ramp-laser-20261119";
+constexpr const char *buildId = "drehm-cyclone-rotor-v22-openmv-hover-20261203";
 
 struct Snapshot {
   float values[channelCount];

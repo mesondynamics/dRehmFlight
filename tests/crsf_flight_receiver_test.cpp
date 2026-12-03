@@ -34,6 +34,7 @@ int main() {
   assert(frame(receiver,cut,start) == Event::Channels);
   const uint16_t expected[] = {1500,1693,1000,2000,2000,1500,1500,1500};
   assert(!memcmp(receiver.channelsUs,expected,sizeof(expected)));
+  assert(receiver.channelsUs[8] == 1500 && receiver.channelsUs[15] == 1500);
 
   uint8_t broken[sizeof(arm)];
   memcpy(broken,arm,sizeof(arm));

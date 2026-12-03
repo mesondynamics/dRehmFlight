@@ -139,7 +139,7 @@ bool TFMPlus::getData( int16_t &dist, int16_t &flux, int16_t &temp)
             // last plus one position.
             frame[ TFMP_FRAME_SIZE] = (*pStream).read();
             // Shift the last nine bytes one byte left.
-            memcpy( frame, frame + 1, TFMP_FRAME_SIZE);
+            memmove( frame, frame + 1, TFMP_FRAME_SIZE);
         }
         // If HEADER or serial data are not available
         // after more than one second...
@@ -272,7 +272,7 @@ bool TFMPlus::sendCommand( uint32_t cmnd, uint32_t param)
             // last-plus-one position.
             reply[ replyLen] = (*pStream).read();
             // Shift the last nine bytes one byte left.
-            memcpy( reply, reply+1, TFMP_REPLY_SIZE);
+            memmove( reply, reply+1, TFMP_REPLY_SIZE);
         }
         // If HEADER pattern or Serial data are not available
         // after more than one second...

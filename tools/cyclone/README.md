@@ -22,25 +22,44 @@ v10 为 2026-11-19 撞击后的台架核验版本。解锁与电机输出发生�
 
 v18 固件 `drehm-cyclone-rotor-v18-s1-direct-20261119` 使用独立面板。状态 11 显示实际模式，状态 59 显示 S1 直接选择状态（3 为普通可直切）。首个波形窗对照双向 60 RPM 目标与实测转速，随后可核对 CH6 脉宽。v19 固件 `drehm-cyclone-rotor-v19-spin-ramp-laser-20261119` 复用 v18 面板及相同通道。加速阶段的速率跟踪保护和退出低速后的激光指示见模型第 7.5、9 节。状态 35 是实际输出命令电平，状态 36 只计相位脉冲触发，计数时排除常亮。v18、v19 的稳定窗口筛选继续使用 µs 单位的波形 26 和 27。
 
+v20 开发版配置 `drehmflight-cyclone-rotor-v20` 在 v18/v19 面板基础上增加参数 118 `spin_transverse_gyro_scale`，专用于自旋横向陀螺补偿 A/B。当前待刷写的 v21 固件身份为 `drehm-cyclone-rotor-v21-transverse-lead-ab-20261203`，配置 `drehmflight-cyclone-rotor-v21` 在此基础上增加参数 119 `spin_feedback_lead_scale`，把姿态反馈横向相位提前量单独拿出来做 A/B。v20/v21 都不是历史 v18/v19 记录的兼容替代；导入前必须确认飞控已烧录完全匹配的 build 和参数总数。参数预设见 `docs/remote-mcu/cyclone-v21-transverse-lead-ab-parameters.json`，明天的实机步骤见[自旋实机操作流程](../../docs/CYCLONE_SPIN_FLIGHT_PROCEDURE_20261203.md)。
+
 单独运行可离线验证所选版本的布局、参数和引用关系。传入固件版本即可，例如 `--version v17` 会校验 v15 的现有面板，省略版本时沿用 v12 配置。v16/v17 的冷启动核对步骤、普通悬停预设和 v17 的 15 RPM 试验参数见[模型第 8 节](../../docs/CYCLONE_ROTOR_MODEL.md)。
 
 ```sh
-python3 tools/cyclone/profile.py --version v15
+python3 tools/cyclone/profile.py --version v21
 ```
 
 Agent启动后导入应用和设备配置，并从目录回读核验；保持原选择，适用于飞控仍为旧固件时提前准备：
 
 ```sh
-python3 tools/cyclone/profile.py --version v15 --install
+python3 tools/cyclone/profile.py --version v21 --install
 ```
 
 新固件下载、build确认后，再在Web选用新应用，或显式选择：
 
 ```sh
-python3 tools/cyclone/profile.py --version v15 --install --select
+python3 tools/cyclone/profile.py --version v21 --install --select
 ```
 
 默认Agent为 `http://127.0.0.1:47301`，可通过 `--agent` 指定其他本机端口。工具只允许回环HTTP地址，只调用 `/api/profiles` 和 `/api/profiles/select`；不访问ESP32或MCU。重复执行不会为相同内容增加revision；修改使用Agent当前revision，冲突即停止。Agent生成的revision不一定等于仓库初始revision。
+
+v21 自旋记录中，波形通道 26/27 在普通模式仍显示 CH7/CH8 配平（µs）；进入自旋、制动或归并后改为记录相位提前前的横向反馈目标 X/Y（N·m），Profile 显示为“µs / N·m”并保留 3 位小数。这样 `spin_transverse_work.py` 可以把参数 118 的陀螺路径和参数 119 的反馈路径分开重建；旧 v19/v20 记录没有这两个内部目标，只能做陀螺路径分析。
+
+硬件就绪后，保存 RemoteMCU Hello 和完整参数读回 JSON，可在不接触硬件的情况下先做闭锁核验：
+
+```sh
+python3 tools/cyclone/validate_v21_preflight.py \
+  preflight-parameters.json --hello hello.json --trial A0 \
+  --hex build/cyclone-v21-transverse-lead-ab-20261203/dRehmFlight_Teensy_BETA_1.3.ino.hex
+# 后续 B/C/D 试验：与 A0 的完整 114 项基线逐项对照，只允许本试验 ID 变化
+python3 tools/cyclone/validate_v21_preflight.py \
+  trial-b1-parameters.json --hello hello.json \
+  --reference a0-parameters.json --trial B1 \
+  --hex build/cyclone-v21-transverse-lead-ab-20261203/dRehmFlight_Teensy_BETA_1.3.ino.hex
+```
+
+该工具只读本地文件，严格检查 v21 build、32 波形、114 项参数、schema/value 类型、范围、RAM-only 状态、完整安全基线和当前 A/B 试验值；提供 `--reference` 时还会逐项比较完整 A0 基线，只放行当前试验声明的参数变化；失败即停止，不进入解锁或自旋；提供 `--hex` 时还会阻止刷写产物与已验证 SHA-256 不一致的文件。
 
 水平标定版应用布局为32通道、58状态、109参数、8窗口。新增参数113／114是机架真实水平时的原始 Roll/Pitch 示值，默认 +0.04°／−0.15°，仅停机可改；不是驾驶姿态配平指令。姿态及三轴角速度波形采用标定后的机体系，AccZ仍为传感器Z轴。若要重新读取原始水平示值，先在停机状态将113／114均设为0。
 
@@ -63,7 +82,23 @@ node tools/cyclone/build_model.cjs
 
 ```sh
 python3 tools/run_host_tests.py --sanitize
-arduino-cli compile --fqbn teensy:avr:teensy40:usb=serial Versions/dRehmFlight_Teensy_BETA_1.3
+arduino-cli compile \
+  --fqbn teensy:avr:teensy40:usb=serial \
+  --build-path /private/tmp/drehmflight-v21-compile \
+  --output-dir /private/tmp/drehmflight-v21-output \
+  Versions/dRehmFlight_Teensy_BETA_1.3
 ```
 
 主机回归包含历史台架接口，`cyclone_spin_model_test.cpp` 对应本版统一物理链路，`cyclone_transition_safety_test.cpp` 检查低速制动、双向180°交接和保护边界。姿态仿真不包含平移、离地／落地接触、真实IMU振动或完整不确定性。硬件周期、实际激光相位和无吊绳飞行表现必须另外验证。
+
+### v22 OpenMV 视觉悬停预检
+
+v22 上机前使用独立的 126 参数 fail-closed 预检，不要复用 v21 的 114 参数预检：
+
+```text
+python3 tools/cyclone/validate_v22_preflight.py \
+  preflight-parameters.json --hello hello.json \
+  --hex build/cyclone-v22-openmv-hover-20261203/dRehmFlight_Teensy_BETA_1.3.ino.hex
+```
+
+默认检查 `vision_hover_enable=0`。断桨串口、CH9、视觉丢失和自旋旁路通过后，才使用 `--vision-enabled` 检查 ID 120=1；若提供 `--reference`，只有 ID 120 可以相对基线改变。

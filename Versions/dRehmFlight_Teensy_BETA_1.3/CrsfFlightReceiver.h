@@ -6,7 +6,7 @@ namespace tricopter {
 class CrsfFlightReceiver {
  public:
   enum class Event { None, Channels, LinkStatistics };
-  static constexpr unsigned channelCount = 8;
+  static constexpr unsigned channelCount = 16;
   static constexpr uint32_t statisticsMaxAgeUs = 3000000;
 
   Event consume(uint8_t byte, uint32_t now) {
@@ -67,7 +67,9 @@ class CrsfFlightReceiver {
   }
 
   // Last CRC-validated input. Keep CH7/8 neutral until the first channel frame.
-  uint16_t channelsUs[channelCount] = {0, 0, 0, 0, 0, 0, 1500, 1500};
+  uint16_t channelsUs[channelCount] = {1000, 1500, 1500, 1500, 2000, 1500,
+                                      1500, 1500, 1500, 1500, 1500, 1500,
+                                      1500, 1500, 1500, 1500};
   uint8_t uplinkQuality = 0, uplinkRssi = 255;
 
  private:

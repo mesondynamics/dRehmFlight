@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate/import Cyclone RemoteMCU UI profiles; never contact the gateway/MCU."""
+"""Validate/import Cyclone RemoteMCU UI profiles through the local Agent only; never contact the gateway/MCU."""
 import argparse
 import json
 from pathlib import Path
@@ -11,6 +11,10 @@ from urllib.request import Request, urlopen
 PROFILE_DIR = Path(__file__).resolve().parents[2] / 'docs/remote-mcu'
 TRIM_5DEG_PROFILE = ('cyclone-v15-xy-trim-5deg-flight.json', 'cyclone-v15-xy-trim-5deg-device.json')
 S1_DIRECT_PROFILE = ('cyclone-v18-s1-direct-flight.json', 'cyclone-v18-s1-direct-device.json')
+TRANSVERSE_LEAD_AB_PROFILE = ('cyclone-v21-transverse-lead-ab-flight.json',
+                              'cyclone-v21-transverse-lead-ab-device.json')
+OPENMV_HOVER_PROFILE = ('cyclone-v22-openmv-hover-flight.json',
+                        'cyclone-v22-openmv-hover-device.json')
 PROFILE_FILES = {
     'v12': ('cyclone-rotor-flight.json', 'cyclone-rotor-device.json'),
     'v13': ('cyclone-v13-hover-slope-flight.json', 'cyclone-v13-hover-slope-device.json'),
@@ -20,8 +24,14 @@ PROFILE_FILES = {
     'v17': TRIM_5DEG_PROFILE,
     'v18': S1_DIRECT_PROFILE,
     'v19': S1_DIRECT_PROFILE,
+    'v20': ('cyclone-v20-transverse-ab-flight.json', 'cyclone-v20-transverse-ab-device.json'),
+    'v21': TRANSVERSE_LEAD_AB_PROFILE,
+    'v22': OPENMV_HOVER_PROFILE,
 }
 PARAMETER_IDS = set(range(1, 19)) | set(range(20, 29)) | set(range(30, 57)) | set(range(60, 118))
+CURRENT_PARAMETER_IDS = PARAMETER_IDS | {118}
+V21_PARAMETER_IDS = CURRENT_PARAMETER_IDS | {119}
+V22_PARAMETER_IDS = V21_PARAMETER_IDS | set(range(120, 132))
 
 
 def check(condition, message):
@@ -52,7 +62,8 @@ def validate(profiles, version='v12'):
                      'wave_windows', 'channels', 'cards', 'parameters', 'parameter_mode'}, 'Application fields')
     check(a['target_profile'] == 'teensy40-usb', 'Target profile mismatch')
     check(1 <= a['window_seconds'] <= 30 and a['wave_layout'] in ('stack', 'columns'), 'Wave layout')
-    for key, ids in [('channels', set(range(32))), ('cards', set(range(1, 60))), ('parameters', PARAMETER_IDS)]:
+    parameter_ids = V22_PARAMETER_IDS if version == 'v22' else (V21_PARAMETER_IDS if version == 'v21' else (CURRENT_PARAMETER_IDS if version == 'v20' else PARAMETER_IDS))
+    for key, ids in [('channels', set(range(32))), ('cards', set(range(1, 60))), ('parameters', parameter_ids)]:
         items = a[key]
         check(len(items) == len(ids) and {v['id'] for v in items} == ids, f'{key}: IDs/count mismatch')
         check(all(label(v['name']) for v in items), f'{key}: UTF-8 name limit')
@@ -81,18 +92,27 @@ def validate(profiles, version='v12'):
           device['id'] == f'drehmflight-cyclone-rotor-device-{app_id_suffix}', 'Profile version mismatch')
     check(d == {'kind': 'device', 'target_profile': a['target_profile'],
                 'application_profile': app['id'], 'gateway_ip': gateway}, 'Device references')
-    if version in ('v13', 'v14', 'v15', 'v18'):
+    if version in ('v13', 'v14', 'v15', 'v18', 'v20', 'v21', 'v22'):
         channels = {c['id']: c for c in a['channels']}
         units = {3: '°', 11: 'g', 12: '码', 13: 'g', 14: 'g', 22: 'g'}
-        if version in ('v14', 'v15', 'v18'):
-            units.update({26: 'µs', 27: 'µs'})
+        if version in ('v14', 'v15', 'v18', 'v20', 'v21', 'v22'):
+            units.update({26: ('µs / N·m', 3), 27: ('µs / N·m', 3)} if version in ('v21', 'v22') else {26: 'µs', 27: 'µs'})
+            if version == 'v22':
+                units.update({28: 'm', 29: 'm', 30: 'm', 31: '' })
+                # The four OpenMV channels are all recorded in the timing/vision window.
+                for channel in (28, 29, 30, 31):
+                    check(channels[channel]['visible'] and any(channel in w['channels'] for w in windows),
+                          f'{version} OpenMV channel visibility/window mismatch')
             for card in a['cards']:
                 if card['id'] in (43, 44):
                     check(card['unit'] == '°' and card['enabled'], 'Trim offset card unit/visibility')
-        for channel, unit in units.items():
-            check(channels[channel]['unit'] == unit and channels[channel]['scale'] == 1 and
-                  channels[channel]['visible'] and any(channel in w['channels'] for w in windows),
-                  f'{version} diagnostic channel {channel}: unit, scaling or visibility mismatch')
+        for channel, expected in units.items():
+            unit = expected[0] if isinstance(expected, tuple) else expected
+            precision_ok = not isinstance(expected, tuple) or channels[channel]['precision'] == expected[1]
+            check(channels[channel]['unit'] == unit and precision_ok and
+                  channels[channel]['scale'] == 1 and channels[channel]['visible'] and
+                  any(channel in w['channels'] for w in windows),
+                  f'{version} diagnostic channel {channel}: unit, precision, scaling or visibility mismatch')
 
 
 def exchange(agent, path, payload=None):
@@ -149,7 +169,10 @@ def main():
         profiles = [json.loads((PROFILE_DIR / name).read_text()) for name in PROFILE_FILES[args.version]]
         validate(profiles, args.version)
         result = install(args.agent, profiles, args.select) if args.install else {
-            'validation': 'passed', 'channels': 32, 'states': 59, 'parameters': len(PARAMETER_IDS),
+            'validation': 'passed', 'channels': 32, 'states': 59,
+            'parameters': len(V22_PARAMETER_IDS if args.version == 'v22' else
+                              (V21_PARAMETER_IDS if args.version == 'v21' else
+                               (CURRENT_PARAMETER_IDS if args.version == 'v20' else PARAMETER_IDS))),
             'windows': 8, 'agent_contacted': False}
         print(json.dumps(result, ensure_ascii=False, indent=2))
     except (ValueError, KeyError, OSError, HTTPError, URLError) as error:

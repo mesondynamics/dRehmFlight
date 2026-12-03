@@ -1,0 +1,88 @@
+{
+  "name": "v21 横向陀螺／横向反馈相位 A/B 参数预设",
+  "expected_build": "drehm-cyclone-rotor-v21-transverse-lead-ab-20261203",
+  "parameter_count": 114,
+  "profile": "drehmflight-cyclone-rotor-v21",
+  "scope": "RAM only; never save to flash during flight work",
+  "baseline": "先完整读回 114 项，并确认普通悬停与原有保护基线不变；除下列试验项外不得修改任何参数",
+  "write_gate": [
+    "SA 必须停机位，油门最低，遥控链路在线",
+    "物理控制回路未活动，三台电机无输出，飞机已安全固定或落地",
+    "写入后必须完整读回 114 项，确认 build_id、revision、ID、类型和值全部匹配",
+    "禁止在空中写参数、保存参数或切换固件身份"
+  ],
+  "baseline_values": [
+    {"id": 1, "type": 3, "value": 1},
+    {"id": 2, "type": 3, "value": 1},
+    {"id": 14, "type": 3, "value": 0},
+    {"id": 75, "type": 3, "value": 1},
+    {"id": 82, "type": 1, "value": 90},
+    {"id": 83, "type": 1, "value": 30},
+    {"id": 84, "type": 1, "value": 1},
+    {"id": 87, "type": 3, "value": 1},
+    {"id": 97, "type": 1, "value": 5},
+    {"id": 115, "type": 1, "value": 1},
+    {"id": 116, "type": 1, "value": 4.5},
+    {"id": 117, "type": 1, "value": -0.5},
+    {"id": 118, "type": 1, "value": 1},
+    {"id": 119, "type": 1, "value": 1}
+  ],
+  "speed_steps": [
+    {"target_deg_s": 90, "target_rpm": 15, "gate": "普通模式与正反低速自旋均通过后"},
+    {"target_deg_s": 180, "target_rpm": 30, "gate": "90 deg/s 双向没有持续横向增长且能正常制动归并后"},
+    {"target_deg_s": 360, "target_rpm": 60, "gate": "仅作为受保护诊断上限；不得把一次通过当作高速验收"}
+  ],
+  "trials": [
+    {
+      "id": "A0",
+      "purpose": "当前生产路径基线",
+      "values": {"82": 90, "115": 1.0, "118": 1.0, "119": 1.0},
+      "use": "先做正向和反向各一次；低速稳定后才允许升速"
+    },
+    {
+      "id": "B1",
+      "purpose": "减弱横向陀螺补偿",
+      "values": {"82": 90, "118": 0.5, "119": 1.0},
+      "use": "仅在 A0 双向基线完成后；其他参数不变"
+    },
+    {
+      "id": "B2",
+      "purpose": "去掉横向陀螺补偿的诊断对照",
+      "values": {"82": 90, "118": 0.0, "119": 1.0},
+      "use": "只做短时低速诊断，不作为默认飞行配置"
+    },
+    {
+      "id": "C1",
+      "purpose": "减弱姿态反馈横向相位提前量",
+      "values": {"82": 90, "118": 1.0, "119": 0.5},
+      "use": "只有 B 轴结果仍不能解释 28 RPM 附近振荡时才进行"
+    },
+    {
+      "id": "C2",
+      "purpose": "去掉姿态反馈横向相位提前量的诊断对照",
+      "values": {"82": 90, "118": 1.0, "119": 0.0},
+      "use": "只做短时低速诊断；若横向能量变差立即回到 A0"
+    },
+    {
+      "id": "D0",
+      "purpose": "两个横向路径同时减弱",
+      "values": {"82": 90, "118": 0.5, "119": 0.5},
+      "use": "仅在单独 B/C 对照均无异常且需要验证交互作用时进行"
+    }
+  ],
+  "acceptance": {
+    "required_recording": [
+      "原始 RMPLOG",
+      "完整 114 项参数读回",
+      "build_id、session、revision",
+      "目标／实测航向率、Roll/Pitch、三路 DShot、舵机、mode、保护原因",
+      "attitudeScale、liftScale、主循环周期、IMU 健康状态"
+    ],
+    "stop_immediately_if": [
+      "Roll/Pitch 或机臂上下摆动连续增大",
+      "attitudeScale 或 liftScale 持续低于 0.95",
+      "保护原因位出现、航向率明显跟不上、舵机接近极限",
+      "单路电机命令反复接近零或无法确认自旋受控"
+    ]
+  }
+}

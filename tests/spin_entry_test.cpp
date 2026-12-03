@@ -20,6 +20,20 @@ struct Rig {
   Rig() {
     parameters.begin();
     assert(parameters.applyNormalHoverAtStartup(0x1881bf));
+    assert(parameters.config().spin.maxRateDps==90); // Safe cold-boot stage.
+  }
+  void setSpinMax(float dps) {
+    static uint64_t requestId=1;
+    uint8_t request[24]={}, response[RMP_PARAM_BYTES];
+    rmp_put_u64(request,requestId++);
+    rmp_put_u32(request+8,parameters.revision());
+    request[12]=1;
+    rmp_put_u16(request+16,82);
+    request[18]=RMP_PARAM_F32;
+    rmp_put_f32(request+20,dps);
+    const size_t length=parameters.handle(RMP_PARAM_SET,request,sizeof(request),true,response);
+    assert(length>8 && response[8]==RMP_APPLIED);
+    assert(parameters.config().spin.maxRateDps==dps);
   }
   void tick(uint16_t s1,float measuredRate,uint16_t yawUs=1500,uint16_t throttle=1500,
             bool armed=true,bool cut=false,bool healthy=true) {
@@ -66,6 +80,9 @@ static void immediateRequestAndInhibition() {
 
 static void fullTravelAndBraking() {
   Rig r;
+  // High-rate endpoint coverage is an explicit landed parameter trial; it is
+  // never inherited from the cold-boot safe stage.
+  r.setSpinMax(360);
   r.tick(1500,0); assert(r.control.spinStatus(true)==SpinStatus::Normal);
   assert(r.control.spinStatus(false)==SpinStatus::Disabled);
   // Supply tracked measured rates to isolate RC mapping, mode selection and
@@ -91,6 +108,7 @@ static void fullTravelAndBraking() {
 
 static void overspeedLocksUntilCut() {
   Rig r;
+  r.setSpinMax(360);
   r.tick(2000,-390);
   assert(r.out.mode==FlightMode::Spin && std::fabs(r.out.yawTarget)<=360.f);
   for(unsigned i=0;i<510;++i) r.tick(2000,-390);

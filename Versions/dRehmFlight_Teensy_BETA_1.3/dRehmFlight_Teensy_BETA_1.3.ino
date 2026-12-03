@@ -75,6 +75,8 @@ static const uint8_t num_DSM_channels = 6; //If using DSM RX, change this to mat
 #include "FlightParameters.h"
 #include "ImuDiagnostics.h"
 #include "HoverMeasurement.h"
+#include "OpenMVVision.h"
+#include "VisionHover.h"
 #if DREHM_ESC_DSHOT_RATE
   #include "DShotTeensy4.h"
 #endif
@@ -255,6 +257,20 @@ const int servo7Pin = 12;
 // 3.3 V push-pull LOGIC output; connect to driver EN/TTL, not laser power.
 // GPIO14 is unused by the current CRSF/MPU6050/DShot/servo wiring.
 const int laserSyncPin = 14;
+// OpenMV N6 uses the otherwise-unused Serial4 pins on this CRSF build.
+// Teensy 4.0 Serial4 defaults to RX=16, TX=17. Do not use Serial2 (7/8):
+// those pins remain attached to the legacy servo2/servo3 outputs.
+const int openMvVisionRxPin = 16;
+const int openMvVisionTxPin = 17;
+constexpr uint32_t openMvVisionBaud = 460800;
+constexpr unsigned openMvHoverButtonChannelIndex = 8; // CRSF CH9
+constexpr unsigned openMvHoverButtonHighUs = 1700;
+static_assert(openMvVisionRxPin != servo1Pin && openMvVisionRxPin != servo2Pin &&
+              openMvVisionRxPin != servo3Pin && openMvVisionRxPin != laserSyncPin,
+              "OpenMV RX overlaps an active actuator pin");
+static_assert(openMvVisionTxPin != servo1Pin && openMvVisionTxPin != servo2Pin &&
+              openMvVisionTxPin != servo3Pin && openMvVisionTxPin != laserSyncPin,
+              "OpenMV TX overlaps an active actuator pin");
 PWMServo servo1;  //Create servo objects to control a servo or ESC with PWM
 PWMServo servo2;
 PWMServo servo3;
@@ -375,6 +391,9 @@ tricopter::ImuDiagnostics imuDiagnostics;
 uint32_t lastControlFaultTimeUs=0, lastControlFaultImuReason=0;
 remote_mcu::Telemetry remoteTelemetry;
 tricopter::HoverMeasurement hoverMeasurement;
+tricopter::OpenMVVisionReceiver openMvVision;
+tricopter::VisionHoverController visionHover;
+tricopter::VisionHoverOutput visionHoverOutput{};
 bool servoCalibrationActive = false;
 tricopter::FlightParameters flightParameters;
 tricopter::NormalYawControl normalYaw;
@@ -442,6 +461,9 @@ void setup() {
 
   //Initialize radio communication
   radioSetup();
+  // OpenMV N6 UART7 P14/TX -> Teensy Serial4 RX16. The return wire is
+  // optional today because the OpenMV firmware only transmits pose frames.
+  Serial4.begin(openMvVisionBaud);
 #if defined USE_CRSF_RX && DREHM_ESC_DSHOT_RATE == 300000
   // Serial5/LPUART8: leave FIFO room during a 53us DShot300 frame at 420k baud.
   IMXRT_LPUART8.WATER = (IMXRT_LPUART8.WATER & ~LPUART_WATER_RXWATER(3)) |
@@ -510,6 +532,11 @@ void loop() {
   dt = loopPeriodUs / 1000000.0f;
 
   loopBlink(); //Indicate we are in main loop with short blink every 1.5 seconds
+
+  // OpenMV receives no interrupt and never blocks the 2 kHz control loop.
+  // 48 bytes/iteration is enough to drain a 50 Hz, 68-byte frame stream while
+  // leaving bounded work for IMU, DShot and CRSF service.
+  openMvVision.poll(Serial4, current_time, 48);
 
   //Print data at 100hz (uncomment one at a time for troubleshooting) - SELECT ONE:
   //printRadioData();     //Prints radio pwm values (expected: 1000 to 2000)
@@ -588,6 +615,15 @@ void loop() {
 
 
 
+bool openMvHoverButtonHigh() {
+#if defined USE_CRSF_RX
+  return crsfChannelsReady && crsfLinkUp && !crsfFailsafe &&
+         crsfInputChannelsUs[openMvHoverButtonChannelIndex] >= openMvHoverButtonHighUs;
+#else
+  return false;
+#endif
+}
+
 void controlCyclone() {
   tricopter::PilotInput pilot = tricopter::pilotInput(
       channel_1_pwm, channel_2_pwm, channel_3_pwm, channel_4_pwm, channel_6_pwm);
@@ -598,6 +634,19 @@ void controlCyclone() {
     pilot.spinRequested=false;
 #endif
   const auto &config=flightParameters.config();
+  const uint32_t visionAgeUs = static_cast<uint32_t>(config.vision.maxAgeSeconds * 1000000.0f + .5f);
+  const bool visionFresh = openMvVision.poseFresh(current_time, visionAgeUs,
+                                                   config.vision.minConfidence);
+  visionHoverOutput = visionHover.update(
+      openMvVision.latest(), visionFresh, current_time, openMvHoverButtonHigh(),
+      armedFly, flightOutput.mode == tricopter::FlightMode::Normal,
+      channel_5_pwm >= 1500, flightControl.faulted() || normalYawFaultLatched,
+      pilot.spinRequested, pilot.throttle, pilot.roll, pilot.pitch, dt, config.vision);
+  if (visionHoverOutput.active) {
+    pilot.roll = tricopter::clamp(pilot.roll + visionHoverOutput.rollCorrection, -1, 1);
+    pilot.pitch = tricopter::clamp(pilot.pitch + visionHoverOutput.pitchCorrection, -1, 1);
+    pilot.throttle = tricopter::clamp(pilot.throttle + visionHoverOutput.throttleCorrection, .06f, 1);
+  }
   flightAttitude=DREHM_REMOTE_MCU ? config.level.attitude({q0,q1,q2,q3}) :
       tricopter::Quaternion{q0,q1,q2,q3};
   flightGyroDps=DREHM_REMOTE_MCU ? config.level.gyro({GyroX,GyroY,GyroZ}) :
@@ -635,6 +684,8 @@ void controlCyclone() {
     lastControlFaultImuReason=imuDiagnostics.currentReason;
   }
   if (flightOutput.fault) {
+    visionHover.abort();
+    visionHoverOutput = {};
     armedFly = false;
 #if defined USE_CRSF_RX
     crsfChannelsReady = false; // Require a fresh low-throttle/SA-cut preparation.
@@ -754,13 +805,28 @@ void serviceRemoteMcu() {
   sample.values[5]=crsfInputChannelsUs[1];
   sample.values[18]=crsfInputChannelsUs[2];
   sample.values[19]=crsfInputChannelsUs[tricopter::crsfYawChannelIndex];
-  sample.values[26]=crsfInputChannelsUs[6]; sample.values[27]=crsfInputChannelsUs[7];
+  if (flightOutput.mode==tricopter::FlightMode::Normal) {
+    sample.values[26]=crsfInputChannelsUs[6]; sample.values[27]=crsfInputChannelsUs[7];
+  } else {
+    // In spin/braking/aligning, CH7/CH8 slider trims are intentionally not
+    // consumed by CycloneControl. Reuse these two waveform slots for the
+    // exact attitude-loop transverse demand before either A/B path is added.
+    // This makes v21 post-flight reconstruction identify parameter 119 from
+    // the actual command path instead of guessing the hidden PI integral.
+    sample.values[26]=normalYawOutput.nominalTransverse.x;
+    sample.values[27]=normalYawOutput.nominalTransverse.y;
+  }
   sample.state[18]=!crsfLinkUp || crsfFailsafe;
 #else
   sample.values[0]=channel_6_pwm; sample.values[18]=channel_1_pwm;
   sample.values[4]=channel_2_pwm; sample.values[5]=channel_3_pwm;
   sample.values[19]=3000-channel_4_pwm;
-  sample.values[26]=1500; sample.values[27]=1500;
+  if (flightOutput.mode==tricopter::FlightMode::Normal) {
+    sample.values[26]=1500; sample.values[27]=1500;
+  } else {
+    sample.values[26]=normalYawOutput.nominalTransverse.x;
+    sample.values[27]=normalYawOutput.nominalTransverse.y;
+  }
 #endif
   const float servoLogical=s1_command_scaled*180.0f;
   sample.values[1]=tricopter::servoPulseCommandUs(servoLogical);
@@ -780,9 +846,15 @@ void serviceRemoteMcu() {
   sample.values[20]=flightGyroDps.x; sample.values[21]=flightGyroDps.y;
   sample.values[22]=AccZ; // Sensor Z, unchanged: this is not world vertical acceleration.
   sample.values[23]=d2; sample.values[24]=d4; sample.values[25]=d3;
-  sample.values[28]=loopPeriodUs; sample.values[29]=previousLoopWorkUs;
-  sample.values[30]=flightOutput.tiltErrorDeg;
-  sample.values[31]=flightControl.supervisor().reasons(); // Latched abort reason at waveform rate.
+  // v22 waveform slots 28..31 carry raw OpenMV pose data so the hover
+  // recording can be calibrated against the controller output directly.
+  // Loop timing, tilt error and supervisor reasons remain available in the
+  // state/diagnostic fields and do not drive the hover controller.
+  const auto &visionPose = openMvVision.latest();
+  sample.values[28]=visionPose.valid ? visionPose.x : 0;
+  sample.values[29]=visionPose.valid ? visionPose.y : 0;
+  sample.values[30]=visionPose.valid ? visionPose.height : 0;
+  sample.values[31]=visionPose.valid ? visionPose.confidence : 0;
   sample.state[0]=armedFly; sample.state[1]=servoCalibrationActive;
   sample.state[3]=imuSampleHealthy && imuFusionHealthy;
   sample.state[5]=flightControl.faulted() || normalYawFaultLatched;
@@ -828,8 +900,10 @@ void serviceRemoteMcu() {
   const float stopRateTrend=flightControl.qualifiedRateDps();
   memcpy(&sample.state[57],&stopRateTrend,4);
   const auto &config=flightParameters.config();
-  sample.state[58]=static_cast<uint32_t>(flightControl.spinStatus(
+  const uint32_t spinStatus = static_cast<uint32_t>(flightControl.spinStatus(
       config.flightEnabled && config.spinEnabled && config.spinReady));
+  sample.state[58] = spinStatus |
+      (static_cast<uint32_t>(visionHoverOutput.state) << 8);
   sample.safeToFlash=!armedFly && motorsStopped && channel_5_pwm>=1500 &&
       channel_1_pwm<1050 && tricopter::spinCentered(channel_6_pwm);
   sample.safeToConfigure=!armedFly && motorsStopped && channel_5_pwm>=1500 && channel_1_pwm<1050;

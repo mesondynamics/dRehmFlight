@@ -47,16 +47,18 @@ static void normalHoverStartup() {
   assert(p.applyNormalHoverAtStartup(0x001881bf) && p.revision()==2);
   assert(p.config().ready && p.config().flightEnabled && p.config().initialModelEnabled);
   assert(!p.config().model.calibrated && p.config().spinEnabled && p.config().spinReady && p.config().laserEnabled);
-  assert(p.config().spin.maxRateDps==360 && p.config().spin.maxAccelDps2==30 && p.config().maxRateDps==20);
+  assert(p.config().spin.maxRateDps==90 && p.config().spin.maxAccelDps2==30 && p.config().maxRateDps==20);
   assert(p.config().motorLag==.04f && p.config().headingKp==.8f &&
-         p.config().reference.normalPitchTrimDeg==-.5f && p.config().cyclicLeadScale==1);
+         p.config().reference.normalPitchTrimDeg==-.5f && p.config().cyclicLeadScale==1 &&
+         p.config().transverseGyroFeedforwardScale==1 && p.config().transverseFeedbackLeadScale==1);
   const auto startup=readAllParameters(p);
-  // CRC32 of the 112 wire entries (ID, type, reserved, little-endian value)
-  // in the v15 preflight readback with #2=1 and #82=360. Includes every other default.
-  assert(rmp_crc32(startup.data(),startup.size())==0xc6d8b071u);
+  // CRC32 of the 126 wire entries (ID, type, reserved, little-endian value)
+  // in the current startup preset with #2=1 and the safe cold-boot #82=90.
+  // Includes every other default.
+  assert(rmp_crc32(startup.data(),startup.size())==0x77007a3du);
   tricopter::FlightParameters remote; remote.begin();
-  assert(batch(remote,{{1,1,RMP_PARAM_BOOL},{2,1,RMP_PARAM_BOOL},{75,1,RMP_PARAM_BOOL},{82,360},{83,30},{84,1},
-                       {87,1,RMP_PARAM_BOOL},{97,5},{115,1},{116,4.5f},{117,-.5f}})[8]==RMP_APPLIED);
+  assert(batch(remote,{{1,1,RMP_PARAM_BOOL},{2,1,RMP_PARAM_BOOL},{75,1,RMP_PARAM_BOOL},{82,90},{83,30},{84,1},
+                       {87,1,RMP_PARAM_BOOL},{97,5},{115,1},{116,4.5f},{117,-.5f},{118,1},{119,1}})[8]==RMP_APPLIED);
   assert(readAllParameters(remote)==startup);
   // RAM edits survive a telemetry reconnect. A new cold boot uses the fixed
   // S1 preset again, even if the previous session forced ordinary flight.
@@ -83,9 +85,10 @@ int main() {
   assert(!p.config().initialModelEnabled && p.config().model.valid(false));
   assert(p.config().model.tiltLimitDeg==15);
   assert(p.config().model.massKg==.75f && p.config().model.izz==.0625f);
-  assert(p.config().level.valid() && tricopter::FlightParameters::count==112);
+  assert(p.config().level.valid() && tricopter::FlightParameters::count==126);
   assert(p.config().reference.normalPitchTrimDeg==0);
   assert(p.config().cyclicLeadScale==0);
+  assert(p.config().transverseGyroFeedforwardScale==1);
   for (unsigned rotor=0;rotor<3;++rotor) {
     assert(p.config().tiltMappingReady[rotor]);
     for (unsigned j=0;j<9;++j)
@@ -159,13 +162,13 @@ int main() {
     assert(batch(p,{{86,invalid}})[8]!=RMP_APPLIED);
     assert(p.revision()==laserRevision);
   }
-  assert(batch(p,{{82,360},{115,1}})[8]==RMP_APPLIED);
-  assert(p.config().spin.maxRateDps==360 && p.config().cyclicLeadScale==1);
+  assert(batch(p,{{82,90},{115,1}})[8]==RMP_APPLIED);
+  assert(p.config().spin.maxRateDps==90 && p.config().cyclicLeadScale==1);
   const auto spinRevision=p.revision();
   assert(batch(p,{{82,360.1f}})[8]!=RMP_APPLIED);
   assert(batch(p,{{115,1.01f}})[8]==RMP_OUT_OF_RANGE);
   assert(batch(p,{{115,.5f}},false)[8]==RMP_UNSAFE);
-  assert(p.revision()==spinRevision && p.config().spin.maxRateDps==360);
+  assert(p.revision()==spinRevision && p.config().spin.maxRateDps==90);
   assert(batch(p,{{116,4.5f}})[8]==RMP_APPLIED);
   assert(std::fabs(p.config().laser.phaseLeadSeconds-.0045f)<1e-6f);
   const auto phaseRevision=p.revision();
@@ -178,6 +181,20 @@ int main() {
   assert(batch(p,{{117,-2.01f}})[8]==RMP_OUT_OF_RANGE);
   assert(batch(p,{{117,.5f}},false)[8]==RMP_UNSAFE);
   assert(p.revision()==trimRevision && p.config().reference.normalPitchTrimDeg==-.5f);
+  assert(std::fabs(p.config().transverseGyroFeedforwardScale-1) < 1e-6f);
+  assert(batch(p,{{118,0}})[8]==RMP_APPLIED);
+  assert(p.config().transverseGyroFeedforwardScale==0);
+  const auto transverseRevision=p.revision();
+  assert(batch(p,{{118,1.01f}})[8]==RMP_OUT_OF_RANGE);
+  assert(batch(p,{{118,.5f}},false)[8]==RMP_UNSAFE);
+  assert(p.revision()==transverseRevision && p.config().transverseGyroFeedforwardScale==0);
+  assert(std::fabs(p.config().transverseFeedbackLeadScale-1) < 1e-6f);
+  assert(batch(p,{{119,0}})[8]==RMP_APPLIED);
+  assert(p.config().transverseFeedbackLeadScale==0);
+  const auto feedbackLeadRevision=p.revision();
+  assert(batch(p,{{119,1.01f}})[8]==RMP_OUT_OF_RANGE);
+  assert(batch(p,{{119,.5f}},false)[8]==RMP_UNSAFE);
+  assert(p.revision()==feedbackLeadRevision && p.config().transverseFeedbackLeadScale==0);
   assert(batch(p,{{88,.25f},{93,.06f},{94,2},{95,.5f}})[8]==RMP_APPLIED);
   assert(p.config().rollKp==.25f && p.config().pitchKd==.06f && p.config().spinRateKp==2);
   assert(batch(p,{{2,0,RMP_PARAM_BOOL},{87,0,RMP_PARAM_BOOL}})[8]==RMP_APPLIED);

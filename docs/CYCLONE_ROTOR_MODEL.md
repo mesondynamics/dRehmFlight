@@ -2,7 +2,7 @@
 
 2026-11-19 的 v18 试飞中，两次 S1 顺时针请求都立即进入自旋。首次进入制动的原因均为加速阶段的速率跟踪保护。v19 据此调整加速阶段的跟踪误差门槛，并在 S1 回中、接近停转时提供实际机头常亮指示。本轮实测数据见第 8 节，v19 的实机效果待验证。[v7 自旋记录](CYCLONE_V7_STOP_QUALIFICATION_20261105.md) · [v13 悬停与右后漂报告](CYCLONE_HOVER_IDENTIFICATION_20261119.md) · [离线 HTML 版](reports/cyclone-rotor-model.html)
 
-普通模式和无大翼自旋模式共用 Newton–Euler 模型、模型前馈、PI 反馈、执行器逆分配和保护逻辑。60 RPM 对应 360°/s。v7 的部署曾回读 111 项参数，v9 新增普通模式俯仰配平，参数总数为 112 项。旋转差动推力的相位补偿、激光延迟预测和当时的试验配置见 [60 RPM 准备文档](CYCLONE_60RPM_PREPARATION_20261105.md)。
+普通模式和无大翼自旋模式共用 Newton–Euler 模型、模型前馈、PI 反馈、执行器逆分配和保护逻辑。60 RPM 对应 360°/s。v7 的部署曾回读 111 项参数，v9 新增普通模式俯仰配平；当前 v20 开发版在此基础上新增横向陀螺补偿 A/B 参数，共 113 项；当前已构建并完成离线验证、待实机核验的 v21 开发版再增加横向反馈相位 A/B 参数，共 114 项。v18/v19 历史记录仍按当时的 112 项参数解释。旋转差动推力的相位补偿、激光延迟预测和当时的试验配置见 [60 RPM 准备文档](CYCLONE_60RPM_PREPARATION_20261105.md)；当前横向陀螺与反馈相位 A/B 门槛见 [自旋横向补偿 A/B](CYCLONE_SPIN_TRANSVERSE_CONTROL.md)，明日实机顺序见 [自旋实机操作流程](CYCLONE_SPIN_FLIGHT_PROCEDURE_20261203.md)。
 
 ## 1. 本版解决什么问题
 
@@ -328,10 +328,11 @@ b=\dot{\mathbf a}^\mathsf T\boldsymbol\omega.
 
 `headingDynamics()` 直接从四元数对应的旋转矩阵算 a 与 b，并对奇异／近倒置姿态拒绝运算；不通过噪声差分计算 b。这解释了为何自旋倾斜时不能把 GyroZ 当成航向率，也不能只写 τz=Jz·ψddot。
 
-令 γ 为 `gyro_coupling_scale`，实际采用下式平滑引入耦合补偿：
+令 γ 为 `gyro_coupling_scale`，η 为仅在自旋／制动／归并阶段使用的 `spin_transverse_gyro_scale`。实际采用下式平滑引入耦合补偿：
 
 \[
-\tilde{\mathbf h}=\gamma\left[\boldsymbol\omega\times(J\boldsymbol\omega)\right],\quad
+\mathbf h=\boldsymbol\omega\times(J\boldsymbol\omega),\quad
+\tilde h_{x,y}=\gamma\eta h_{x,y},\quad \tilde h_z=\gamma h_z,\quad
 \tau_{x,d}=\tau_{x,0}+\tilde h_x,\quad
 \tau_{y,d}=\tau_{y,0}+\tilde h_y,\quad J_{\rm eff}=J_z/a_z.
 \]
@@ -342,7 +343,7 @@ b=\dot{\mathbf a}^\mathsf T\boldsymbol\omega.
 +\gamma J_{\rm eff}\left[-b-a_y\frac{\tau_{y,d}-\tilde h_y}{J_y}\right].
 \]
 
-γ=1 时对应对角惯量刚体模型中的航向加速度逆变换；γ<1 是有意的部分补偿。默认 γ=1、kff=1、KpS=1.5/s、KiS=0.4/s²。前馈提供目标加速与预计阻力所需力矩，PI 补偿误差，所有项最后共同进入完整执行器分配。前馈比例0–1可调，但保持闭环。普通模式保留原有 Yaw 公式，避免未辨识耦合改变已验证的正常模式响应。
+γ=1、η=1 时对应当前对角惯量刚体模型的全额补偿；η<1 只削弱快速横向通道，不改变航向耦合、航向 PI 或普通模式公式，因而可以把“横向前馈是否给振荡注能”作为可辨识的 A/B 变量。当前默认 γ=1、η=1、kff=1、KpS=1.5/s、KiS=0.4/s²。这个参数化仍不是实机证明：电机实际转速、带载推力斜率和外部姿态真值仍需另外测量。
 
 ### 7.4 模式切换连续性
 
@@ -471,7 +472,7 @@ v5没有预测提前量；v7保留参数116，以“原始相位＋相对航向�
 
 ## 10. RemoteMCU 观测、配置和数据纪律
 
-v14 至 v19 使用 ESP32 网关 `192.168.0.134`，本机 Agent 为 `http://127.0.0.1:47301`。波形 26、27 以 100 Hz 记录 CH7、CH8 脉宽，状态 43、44 约每秒记录滑杆在姿态目标限速前实际贡献的 +X、+Y 附加角。各版均有 32 路波形、59 项状态和 112 项参数。v17 构建标识为 `drehm-cyclone-rotor-v17-spin-entry-16-20261119`，v16 构建标识为 `drehm-cyclone-rotor-v16-hover-startup-20261119`，均使用 v15 应用和设备配置。v18 构建标识为 `drehm-cyclone-rotor-v18-s1-direct-20261119`，v19 构建标识为 `drehm-cyclone-rotor-v19-spin-ramp-laser-20261119`。两版共用 v18 网页面板，显示 S1 直切语义，实际模式卡位于首位。历史记录按实际固件版本解码。网页配置见 [v18 应用](remote-mcu/cyclone-v18-s1-direct-flight.json)、[v18 设备](remote-mcu/cyclone-v18-s1-direct-device.json)、[v15–v17 应用](remote-mcu/cyclone-v15-xy-trim-5deg-flight.json)、[v15–v17 设备](remote-mcu/cyclone-v15-xy-trim-5deg-device.json)、[v14 应用](remote-mcu/cyclone-v14-xy-trim-flight.json)和 [v14 设备](remote-mcu/cyclone-v14-xy-trim-device.json)。
+v14 至 v19 使用 ESP32 网关 `192.168.0.134`，本机 Agent 为 `http://127.0.0.1:47301`。波形 26、27 以 100 Hz 记录 CH7、CH8 脉宽，状态 43、44 约每秒记录滑杆在姿态目标限速前实际贡献的 +X、+Y 附加角。历史 v18/v19 固件有 32 路波形、59 项状态和 112 项参数；当前开发版新增参数118，为113项，历史RMPLOG不能按新schema回读。v17 构建标识为 `drehm-cyclone-rotor-v17-spin-entry-16-20261119`，v16 构建标识为 `drehm-cyclone-rotor-v16-hover-startup-20261119`，均使用 v15 应用和设备配置。v18 构建标识为 `drehm-cyclone-rotor-v18-s1-direct-20261119`，v19 构建标识为 `drehm-cyclone-rotor-v19-spin-ramp-laser-20261119`。两版共用 v18 网页面板，显示 S1 直切语义，实际模式卡位于首位。历史记录按实际固件版本解码。网页配置见 [v18 应用](remote-mcu/cyclone-v18-s1-direct-flight.json)、[v18 设备](remote-mcu/cyclone-v18-s1-direct-device.json)、[v15–v17 应用](remote-mcu/cyclone-v15-xy-trim-5deg-flight.json)、[v15–v17 设备](remote-mcu/cyclone-v15-xy-trim-5deg-device.json)、[v14 应用](remote-mcu/cyclone-v14-xy-trim-flight.json)和 [v14 设备](remote-mcu/cyclone-v14-xy-trim-device.json)。
 
 v7使用schema1、32路波形、59状态卡、111个参数标签、8个窗口。激光GPIO、点亮次数和时刻置顶；Web将8／9／10／17乘1/6显示RPM，原始遥测不缩放。状态58现在表示1Hz停转资格趋势，停机复位为0；历史v6记录仍按各自Profile解释。下表列**原始数据单位**并使用零起始通道ID；CSV列名ch01对应ID0，以此类推。
 
@@ -511,7 +512,7 @@ v7使用schema1、32路波形、59状态卡、111个参数标签、8个窗口。
 
 8个窗口依次展示输入、航向与相位及保护位、航向率、姿态与目标误差、力矩、电机舵机命令、惯性观测、循环耗时。状态卡由低速状态帧更新，短脉冲应以累计数和逻辑分析仪为准；精确激光累计量以状态36的uint32为准。保护位另外以波形31记录，避免仅凭1Hz状态帧定位触发时刻。
 
-参数77–99覆盖惯量、自旋阻尼、前馈、速度／加速度上限、激光窗口与时序、Roll/Pitch三项增益、自旋PI、耦合比例和驾驶倾角限制；100–112覆盖停止判据、目标方向限速和监督器阈值／时间；113／114为已测IMU安装角。v7保留115旋转差动推力补偿比例、116激光延迟补偿ms，当前记录采用相位补偿比例1和延迟4.5ms。原参数1–76有保留空号，最大ID116对应111项参数。批量配置上限16项，按当前revision提交并回读。改参数必须满足未解锁、电机停止、SA停机、低油门；飞行中允许读但不允许写。
+参数77–99覆盖惯量、自旋阻尼、前馈、速度／加速度上限、激光窗口与时序、Roll/Pitch三项增益、自旋PI、耦合比例和驾驶倾角限制；100–112覆盖停止判据、目标方向限速和监督器阈值／时间；113／114为已测IMU安装角。v7保留115旋转差动推力补偿比例、116激光延迟补偿ms，117为普通俯仰配平，118为自旋横向陀螺补偿 A/B 比例。v18/v19 历史记录最大ID117对应112项；当前固件最大ID118对应113项。批量配置上限16项，按当前revision提交并回读。改参数必须满足未解锁、电机停止、SA停机、低油门；飞行中允许读但不允许写。
 
 新旧固件都使用RemoteMCU固定schema1，但32路布局不同，**不能用旧 `tools/yaw/analyze_flight.py` 或旧Profile解读新数据**。v2的波形31由激光计数改为保护原因位，也不能套用v1布局。必须记录 build、boot/session、应用Profile及revision、参数快照、原始RMPLOG和CSV；新Profile不能用于重解释历史飞行。普通模式分析航向保持误差，自旋模式分析相位与率跟踪，不能把持续自旋时的相位变化算成航向失控。
 

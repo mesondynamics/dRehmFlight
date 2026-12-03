@@ -5,6 +5,7 @@
 #include "SpinSupervisor.h"
 #include "LevelAlignment.h"
 #include "DShotProtocol.h"
+#include "VisionHover.h"
 
 namespace tricopter {
 struct NormalYawConfig {
@@ -26,6 +27,17 @@ struct NormalYawConfig {
   float antiWindupGain=2, servoSlew=60, servoLag=.08f, integralLimit=2, damping=0;
   float motorLag=.04f;
   float cyclicLeadScale=0; // Spin-only transverse motor-lag inverse; ordinary path unchanged.
+  // Spin-only scale for the x/y gyroscopic coupling. Keeping it separate from
+  // yaw coupling makes the transverse A/B experiment physically interpretable.
+  float transverseGyroFeedforwardScale=1;
+  // Separately scale the phase lead applied to the attitude-loop transverse
+  // demand. 1 preserves the tested path; 0 removes only this lead, while the
+  // gyroscopic compensation path remains independently controlled above.
+  float transverseFeedbackLeadScale=1;
+  // Vision position hold is a separate ordinary-mode layer. It never feeds
+  // the spin/braking/aligning path. Disabled by default until the camera
+  // extrinsics and the CH9 button are verified on the bench.
+  VisionHoverConfig vision{};
 };
 struct NormalYawOutput {
   MotorMix motors{};
@@ -35,6 +47,9 @@ struct NormalYawOutput {
   float servoEstimated=servoCenterDeg;
   float torqueFeedforward=0, rateAcceleration=0;
   Vec3 torqueTarget{}, torqueAchieved{}, couplingTorque{};
+  // Exposed for waveform diagnostics: the attitude-loop transverse demand
+  // before spin gyro coupling or cyclic phase lead is applied.
+  Vec3 nominalTransverse{}, transverseGyro{};
   bool active=false, limited=false, fault=false;
 };
 
@@ -77,11 +92,15 @@ class NormalYawControl {
          !request.gyroDps.finite() || !request.attitude.normalize()))) {
       fault_=true; out.fault=true; return out;
     }
-    if (!active_) {
+    const bool justActivated=!active_;
+    if (justActivated) {
       reset(heading); rate_=headingRate; active_=true; allocationTime_=.005f;
       servo_=estimatedServo_=servoForTilt(c.model.rotor[2],0);
-      const float commands[]={nominal.m2,nominal.m4,nominal.m3};
-      for (unsigned i=0;i<3;++i) estimatedThrust_[i]=motorThrust(c.model.rotor[i],commands[i]);
+      // The first allocation below may remap normalized mixer commands through
+      // a calibrated common reference curve. Do not seed the yaw residual from
+      // the pre-allocation per-rotor interpretation; the first output is the
+      // authoritative model-consistent command.
+      for (float &t : estimatedThrust_) t=0;
     }
     if (fault_) { out.fault=true; return out; }
     rate_+=lowpassAlpha(c.rateFilterHz,dt)*(headingRate-rate_);
@@ -116,20 +135,58 @@ class NormalYawControl {
     const float rateKp=request.rateMode ? c.spinRateKp : c.rateKp;
     const float rateKi=request.rateMode ? c.spinRateKi : c.rateKi;
     const float proposed=clamp(integral_+rateKi*rateError*dt,-c.integralLimit,c.integralLimit);
-    const float t[3]={motorThrust(c.model.rotor[0],nominal.m2),
-      motorThrust(c.model.rotor[1],nominal.m4),motorThrust(c.model.rotor[2],nominal.m3)};
+    // CycloneControl's legacy collective/roll/pitch mix is expressed in
+    // normalized command space. With independently calibrated rotor curves,
+    // interpreting each command directly through its own curve would turn a
+    // pure collective request into a persistent attitude torque. Convert the
+    // abstract command through the mean calibrated thrust curve first; the
+    // physical allocator below then realizes that target with the individual
+    // rotor curves. Keep the uniform-curve branch in the exact original
+    // operation order so an uncalibrated/provisional model has no numerical
+    // change from this calibration-aware path.
+    const float abstractCommands[3]={nominal.m2,nominal.m4,nominal.m3};
+    bool uniformCurves=true;
+    for (unsigned r=1;r<3 && uniformCurves;++r)
+      for (unsigned j=0;j<thrustPoints;++j)
+        if (c.model.rotor[r].thrustN[j]!=c.model.rotor[0].thrustN[j]) {
+          uniformCurves=false;
+          break;
+        }
+    float t[3]{};
+    if (uniformCurves) {
+      // Preserve the legacy per-command conversion exactly for the common
+      // model; only calibrated asymmetry takes the reference-curve path.
+      t[0]=motorThrust(c.model.rotor[0],abstractCommands[0]);
+      t[1]=motorThrust(c.model.rotor[1],abstractCommands[1]);
+      t[2]=motorThrust(c.model.rotor[2],abstractCommands[2]);
+    } else {
+      for (unsigned i=0;i<3;++i) {
+        float referenceThrust=0;
+        for (unsigned r=0;r<3;++r)
+          referenceThrust+=motorThrust(c.model.rotor[r],abstractCommands[i]);
+        t[i]=referenceThrust/3;
+      }
+    }
     Vec3 target{};
     for (unsigned i=0;i<3;++i) {
       target.x+=t[i]; target.y+=c.model.rotor[i].position.y*t[i];
       target.z-=c.model.rotor[i].position.x*t[i];
     }
+    const Vec3 nominalTransverse{target.y,target.z,0};
     float effectiveInertia=c.model.izz;
     float feedforward=0;
     Vec3 coupling{0,0,0};
     float torque=c.model.izz*(rateKp*rateError+proposed)+c.damping*rate_*radians;
     if (request.rateMode) {
       const Vec3 inertia=c.model.inertia(), omega=request.gyroDps*radians;
-      coupling=gyroscopicTorque(inertia,omega)*c.gyroFeedforwardScale;
+      const Vec3 gyro=gyroscopicTorque(inertia,omega);
+      // The z component participates in heading-rate feedforward. The x/y
+      // components act on the fast transverse attitude loop and must be
+      // independently sweepable; otherwise a single A/B change also changes
+      // the yaw model and cannot identify the source of spin growth.
+      coupling={gyro.x*c.gyroFeedforwardScale*c.transverseGyroFeedforwardScale,
+                gyro.y*c.gyroFeedforwardScale*c.transverseGyroFeedforwardScale,
+                gyro.z*c.gyroFeedforwardScale};
       target.y+=coupling.x; target.z+=coupling.y;
       const HeadingDynamics k=headingDynamics(Rotation(request.attitude),omega);
       if (!k.valid) { fault_=true; out.fault=true; return out; }
@@ -143,9 +200,16 @@ class NormalYawControl {
       torque=effectiveInertia*(rateKp*rateError+proposed)+feedforward+
              coupling.z+headingCoupling;
       coupling.z+=headingCoupling;
-      const Vec3 commanded=cyclicMotorLead({target.y,target.z,torque},omega.z,
-                                          c.motorLag,c.cyclicLeadScale);
-      target.y=commanded.x; target.z=commanded.y;
+      // The nominal roll/pitch request is the attitude loop's world-fixed
+      // correction expressed in body axes. Its phase lead is a separate
+      // experiment from the body-frame gyroscopic compensation; applying one
+      // knob to both would not identify which path injects the oscillation.
+      const Vec3 feedbackCommand=cyclicMotorLead(nominalTransverse,omega.z,
+          c.motorLag,c.cyclicLeadScale*c.transverseFeedbackLeadScale);
+      const Vec3 gyroCommand=cyclicMotorLead({coupling.x,coupling.y,0},omega.z,
+          c.motorLag,c.cyclicLeadScale);
+      target.y=feedbackCommand.x+gyroCommand.x;
+      target.z=feedbackCommand.y+gyroCommand.y;
     }
     allocationTime_+=dt;
     if (allocationTime_>=.005f) { // allocation 200 Hz; estimation/rate feedback 2 kHz
@@ -173,7 +237,8 @@ class NormalYawControl {
       const float quantized=std::floor(commands[i]*125)/125;
 #endif
       const float targetThrust=motorThrust(c.model.rotor[i],quantized);
-      estimatedThrust_[i]+=dt/(c.motorLag+dt)*(targetThrust-estimatedThrust_[i]);
+      if (justActivated) estimatedThrust_[i]=targetThrust;
+      else estimatedThrust_[i]+=dt/(c.motorLag+dt)*(targetThrust-estimatedThrust_[i]);
     }
     const Wrench estimated=wrench(c.model,estimatedThrust_,estimatedServo_);
     const float residual=torque-estimated.torque.z;
@@ -196,6 +261,8 @@ class NormalYawControl {
     out.torqueFeedforward=feedforward; out.rateAcceleration=targetAcceleration*degrees;
     out.torqueTarget={target.y,target.z,torque};
     out.torqueAchieved=estimated.torque; out.couplingTorque=coupling;
+    out.nominalTransverse=nominalTransverse;
+    out.transverseGyro={coupling.x,coupling.y,0};
     for (unsigned i=0;i<3;++i) {
       out.thrust[i]=allocation_.thrust[i];
       out.tilt[i]=physicalTilt(c.model.rotor[i],estimatedServo_);

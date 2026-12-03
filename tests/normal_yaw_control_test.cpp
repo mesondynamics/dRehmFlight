@@ -1,4 +1,5 @@
 #include "yaw_model_fixture.h"
+#include <array>
 #include <cassert>
 #include <cstdio>
 #include <initializer_list>
@@ -70,8 +71,76 @@ int main() {
     expected.x+=nominal[i]; expected.y+=c.model.rotor[i].position.y*nominal[i];
     expected.z-=c.model.rotor[i].position.x*nominal[i];
   }
+  // Uniform thrust curves must retain the legacy target calculation exactly.
+  assert(next.torqueTarget.x==expected.y);
+  assert(next.torqueTarget.y==expected.z);
   assert(std::fabs(achieved.force.z-expected.x)<1e-4f);
   assert(std::fabs(achieved.torque.x-expected.y)<1e-5f);
   assert(std::fabs(achieved.torque.y-expected.z)<1e-5f);
-  std::puts("Normal heading hold, CCW stick, wrap, servo/motor lag, quantization and disturbance recovery passed");
+
+  // A known per-rotor thrust mismatch must not turn equal normalized
+  // collective commands into a persistent roll/pitch request. The controller
+  // should use the mean calibrated curve as the abstract reference and let
+  // the physical allocator invert each rotor's own curve.
+  for (const auto &scales : {std::array<float,3>{.9f,1.f,1.1f},
+                             std::array<float,3>{1.1f,.9f,1.f}}) {
+    auto asym=syntheticYawConfig();
+    for (unsigned r=0;r<3;++r)
+      for (float &value : asym.model.rotor[r].thrustN) value*=scales[r];
+    NormalYawControl asymControl;
+    const auto asymOut=asymControl.step(asym,{.5f,.5f,.5f},0,0,0,.0005f,true);
+    assert(!asymOut.fault);
+    assert(std::fabs(asymOut.torqueTarget.x)<1e-6f);
+    assert(std::fabs(asymOut.torqueTarget.y)<1e-6f);
+    // DShot quantization leaves a sub-mN·m residual; it must stay far below
+    // the persistent mismatch that motivated this path.
+    assert(std::fabs(asymOut.torqueAchieved.x)<.002f);
+    assert(std::fabs(asymOut.torqueAchieved.y)<.002f);
+  }
+
+  // The spin A/B knob must isolate transverse gyro coupling without changing
+  // yaw coupling or the ordinary-mode path. This is the software gate before
+  // any reduced-compensation flight trial.
+  auto fullGyro=syntheticYawConfig();
+  fullGyro.spin.maxRateDps=360;
+  fullGyro.transverseGyroFeedforwardScale=1;
+  auto noTransverse=fullGyro;
+  noTransverse.transverseGyroFeedforwardScale=0;
+  YawControlRequest spinRequest;
+  spinRequest.rateMode=true; spinRequest.rateTargetDps=90;
+  spinRequest.attitude={1,0,0,0}; spinRequest.gyroDps={40,-30,360};
+  NormalYawControl fullControl, reducedControl;
+  const auto full=fullControl.step(fullGyro,{.45f,.45f,.45f},0,0,0,.0005f,true,spinRequest);
+  const auto reduced=reducedControl.step(noTransverse,{.45f,.45f,.45f},0,0,0,.0005f,true,spinRequest);
+  assert(!full.fault && !reduced.fault);
+  assert(std::fabs(full.couplingTorque.x)>1e-5f && std::fabs(full.couplingTorque.y)>1e-5f);
+  assert(std::fabs(reduced.couplingTorque.x)<1e-7f && std::fabs(reduced.couplingTorque.y)<1e-7f);
+  assert(std::fabs(full.couplingTorque.z-reduced.couplingTorque.z)<1e-7f);
+  NormalYawControl normalFullControl, normalReducedControl;
+  const auto normalFull=normalFullControl.step(fullGyro,{.45f,.45f,.45f},0,0,0,.0005f,true);
+  const auto normalReduced=normalReducedControl.step(noTransverse,{.45f,.45f,.45f},0,0,0,.0005f,true);
+  assert(std::fabs(normalFull.torqueRequested-normalReduced.torqueRequested)<1e-7f);
+
+  // The second A/B knob removes only the phase lead on the nominal
+  // attitude-loop transverse demand. The gyroscopic z/yaw path must remain
+  // unchanged, and normal mode must remain identical.
+  auto fullLead=fullGyro;
+  fullLead.cyclicLeadScale=1;
+  fullLead.transverseFeedbackLeadScale=1;
+  auto noFeedbackLead=fullLead;
+  noFeedbackLead.transverseFeedbackLeadScale=0;
+  YawControlRequest leadRequest=spinRequest;
+  leadRequest.gyroDps={0,0,360};
+  NormalYawControl leadControl, noLeadControl;
+  const auto lead=leadControl.step(fullLead,{.55f,.45f,.5f},0,0,0,.0005f,true,leadRequest);
+  const auto noLead=noLeadControl.step(noFeedbackLead,{.55f,.45f,.5f},0,0,0,.0005f,true,leadRequest);
+  assert(!lead.fault && !noLead.fault);
+  assert(std::fabs(lead.couplingTorque.z-noLead.couplingTorque.z)<1e-7f);
+  assert(std::fabs(lead.torqueTarget.x-noLead.torqueTarget.x)>1e-5f ||
+         std::fabs(lead.torqueTarget.y-noLead.torqueTarget.y)>1e-5f);
+  NormalYawControl normalLeadControl, normalNoLeadControl;
+  const auto normalLead=normalLeadControl.step(fullLead,{.55f,.45f,.5f},0,0,0,.0005f,true);
+  const auto normalNoLead=normalNoLeadControl.step(noFeedbackLead,{.55f,.45f,.5f},0,0,0,.0005f,true);
+  assert(std::fabs(normalLead.torqueRequested-normalNoLead.torqueRequested)<1e-7f);
+  std::puts("Normal heading hold, CCW stick, wrap, servo/motor lag, quantization, disturbance recovery and transverse A/B lead isolation passed");
 }
